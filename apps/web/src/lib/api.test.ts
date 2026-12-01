@@ -4,12 +4,13 @@ import { ApiError, api } from "./api";
 
 function stubFetch(response: Response) {
 	const fetchMock = vi.fn(async () => response);
-	vi.stubGlobal("fetch", fetchMock);
+	globalThis.fetch = fetchMock;
 	return fetchMock;
 }
 
 afterEach(() => {
-	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+	globalThis.fetch = undefined as unknown as typeof fetch;
 });
 
 describe("api", () => {

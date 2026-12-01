@@ -30,7 +30,9 @@ func (h *Handler) ListMigrations(c *gin.Context, id api.Id, params api.ListMigra
 		WithExecutions(func(q *ent.MigrationExecutionQuery) {
 			q.WithActor().WithSnapshots().Order(ent.Desc(migrationexecution.FieldCreatedAt))
 		}).
-		WithApprovals().
+		WithApprovals(func(q *ent.MigrationApprovalQuery) {
+			q.WithGroup()
+		}).
 		Order(ent.Asc(migration.FieldVersion)).
 		All(c.Request.Context())
 	if err != nil {
@@ -194,7 +196,9 @@ func (h *Handler) writeMigrationResult(c *gin.Context, entry *ent.Migration, err
 		WithExecutions(func(q *ent.MigrationExecutionQuery) {
 			q.WithActor().WithSnapshots().Order(ent.Desc(migrationexecution.FieldCreatedAt))
 		}).
-		WithApprovals().
+		WithApprovals(func(q *ent.MigrationApprovalQuery) {
+			q.WithGroup()
+		}).
 		Only(c.Request.Context())
 	if err != nil {
 		h.fail(c, err, "load migration")
@@ -465,6 +469,15 @@ func (h *Handler) toAPIApproval(ctx context.Context, a *ent.MigrationApproval) a
 	out.DecidedAt = a.DecidedAt
 	if a.Comment != "" {
 		out.Comment = &a.Comment
+	}
+	if m := a.Edges.Migration; m != nil {
+		out.Migration = &api.ApprovalMigrationSummary{
+			Id:             m.ID,
+			Version:        m.Version,
+			SqlUp:          m.SQLUp,
+			Status:         api.MigrationStatus(m.Status),
+			AuthorUsername: h.userNames(ctx, m.AuthorID)[m.AuthorID],
+		}
 	}
 	return out
 }

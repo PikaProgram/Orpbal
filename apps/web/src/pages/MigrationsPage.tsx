@@ -70,6 +70,7 @@ interface FormState {
 	isBatch: boolean;
 	batch_size: string;
 	cursor_column: string;
+	batch_table: string;
 	template: string;
 }
 
@@ -81,6 +82,7 @@ const emptyForm: FormState = {
 	isBatch: false,
 	batch_size: "",
 	cursor_column: "",
+	batch_table: "",
 	template: "",
 };
 
@@ -93,6 +95,7 @@ function formFromMigration(migration: Migration): FormState {
 		isBatch: migration.batch !== null && migration.batch !== undefined,
 		batch_size: migration.batch ? String(migration.batch.batch_size) : "",
 		cursor_column: migration.batch?.cursor_column ?? "",
+		batch_table: migration.batch?.batch_table ?? "",
 		template: migration.batch?.template ?? "",
 	};
 }
@@ -111,7 +114,11 @@ function AuthoringForm(props: {
 	const batchSize = Number(form.batch_size);
 	const batchValid =
 		!form.isBatch ||
-		(Number.isInteger(batchSize) && batchSize >= 1 && form.cursor_column.trim() !== "" && form.template.trim() !== "");
+		(Number.isInteger(batchSize) &&
+			batchSize >= 1 &&
+			form.batch_table.trim() !== "" &&
+			form.cursor_column.trim() !== "" &&
+			form.template.trim() !== "");
 
 	return (
 		<form
@@ -186,6 +193,15 @@ function AuthoringForm(props: {
 							className="field"
 							value={form.cursor_column}
 							onChange={(e) => patch("cursor_column", e.target.value)}
+						/>
+					</label>
+					<label className="block text-sm">
+						<span className="mb-1 block text-dim">Batch table (table the cursor walks)</span>
+						<input
+							className="field"
+							placeholder="e.g. notes"
+							value={form.batch_table}
+							onChange={(e) => patch("batch_table", e.target.value)}
 						/>
 					</label>
 					<label className="block text-sm sm:col-span-2">
@@ -319,6 +335,7 @@ function MigrationCard(props: {
 				? {
 						batch_size: Number(form.batch_size),
 						cursor_column: form.cursor_column.trim(),
+						batch_table: form.batch_table.trim(),
 						template: form.template,
 					}
 				: undefined,
@@ -514,7 +531,7 @@ export function MigrationsPage() {
 			irreversible: form.irreversible,
 			irreversible_reason: form.irreversible && form.irreversible_reason.trim() ? form.irreversible_reason : undefined,
 			batch: form.isBatch
-				? { batch_size: Number(form.batch_size), cursor_column: form.cursor_column.trim(), template: form.template }
+				? { batch_size: Number(form.batch_size), cursor_column: form.cursor_column.trim(), batch_table: form.batch_table.trim(), template: form.template }
 				: undefined,
 		};
 		void mutation.run(async () => {

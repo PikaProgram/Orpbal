@@ -979,11 +979,11 @@ paths:
         - $ref: "#/components/parameters/CsrfToken"
       responses:
         "200":
-          description: Approval recorded; queued automatically when every required leader has approved
+          description: Approval recorded; response carries the migration status (pending_review until every required leader approves, then queued) and the job id when queued
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Approval"
+                $ref: "#/components/schemas/ApprovalDecision"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1014,11 +1014,11 @@ paths:
               $ref: "#/components/schemas/RejectRequest"
       responses:
         "200":
-          description: Rejection recorded; migration returns to draft with the comment
+          description: Rejection recorded; response carries the migration status (draft) after the comment was saved
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Approval"
+                $ref: "#/components/schemas/ApprovalDecision"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2016,6 +2016,18 @@ components:
         created_at:
           type: string
           format: date-time
+    ApprovalDecision:
+      type: object
+      description: Outcome of an approve/reject decision, mirroring the migration state after it was recorded
+      required: [migration_id, status]
+      properties:
+        migration_id:
+          type: integer
+        status:
+          $ref: "#/components/schemas/MigrationStatus"
+        job_id:
+          type: integer
+          description: Queue job id, present when the final approval queued the migration
     RejectRequest:
       type: object
       properties:

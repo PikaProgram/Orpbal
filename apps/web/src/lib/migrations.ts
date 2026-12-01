@@ -83,6 +83,15 @@ export const approvalSchema = z.object({
 });
 export type Approval = z.infer<typeof approvalSchema>;
 
+// Approve/reject answer with the resulting migration state (plus the queued
+// job when the last approval lands), not an Approval row.
+export const decisionSchema = z.object({
+	migration_id: z.number().int(),
+	status: migrationStatusSchema,
+	job_id: z.number().int().optional(),
+});
+export type MigrationDecision = z.infer<typeof decisionSchema>;
+
 export const migrationSchema = z.object({
 	id: z.number().int(),
 	connection_id: z.number().int(),
@@ -135,6 +144,7 @@ export interface MigrationPayload {
 	batch?: {
 		batch_size: number;
 		cursor_column: string;
+		batch_table: string;
 		template: string;
 	};
 }
@@ -213,18 +223,18 @@ export function listApprovals(status?: ApprovalStatus): Promise<Approval[]> {
 	return api<unknown>(`/approvals${query}`).then((r) => parse(z.array(approvalSchema), r.data, "approvals"));
 }
 
-export function approveApproval(approvalId: number, csrf: string): Promise<Approval> {
+export function approveApproval(approvalId: number, csrf: string): Promise<MigrationDecision> {
 	return api<unknown>(`/approvals/${approvalId}/approve`, { method: "POST", csrf }).then((r) =>
-		parse(approvalSchema, r.data, "approval"),
+		parse(decisionSchema, r.data, "approval decision"),
 	);
 }
 
-export function rejectApproval(approvalId: number, csrf: string, comment?: string): Promise<Approval> {
+export function rejectApproval(approvalId: number, csrf: string, comment?: string): Promise<MigrationDecision> {
 	return api<unknown>(`/approvals/${approvalId}/reject`, {
 		method: "POST",
 		body: comment ? { comment } : {},
 		csrf,
-	}).then((r) => parse(approvalSchema, r.data, "approval"));
+	}).then((r) => parse(decisionSchema, r.data, "approval decision"));
 }
 
 export function getJob(jobId: string): Promise<Job> {

@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
 
 import { GuestOnly, RequireAdmin, RequireAuth } from "@/auth/guards";
 import { SessionProvider } from "@/auth/session";
@@ -96,7 +96,6 @@ export function App() {
 						</Route>
 					</Route>
 				</Route>
-				<Route path="/api/*" element={<Navigate to="/" replace />} />
 				<Route path="*" element={<NotFoundPage />} />
 			</Routes>
 		</SessionProvider>
