@@ -54,6 +54,21 @@ func (h *Handler) CreateGroup(c *gin.Context, _ api.CreateGroupParams) {
 		h.fail(c, err, "create group")
 		return
 	}
+	user := h.currentUser(c)
+	if user == nil {
+		writeError(c, http.StatusUnauthorized, "unauthorized", "authentication required")
+		return
+	}
+	// The founder becomes the group's leader; without a leader no approval
+	// row can ever be decided, so a freshly created group would stall review.
+	if _, err := h.client.GroupMembership.Create().
+		SetGroupID(created.ID).
+		SetUserID(user.ID).
+		SetRole(groupmembership.RoleLeader).
+		Save(c.Request.Context()); err != nil {
+		h.fail(c, err, "create founder membership")
+		return
+	}
 	c.JSON(http.StatusCreated, toAPIGroup(created))
 }
 

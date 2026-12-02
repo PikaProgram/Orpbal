@@ -169,20 +169,6 @@ export interface QueryResult {
 	rows: (unknown | null)[][];
 }
 
-export interface Migration {
-	id: number;
-	connection_id: number;
-	version: number;
-	sql: string;
-	executor_id: number;
-	executor_username: string;
-	status: "pending" | "success" | "failed";
-	executed_at: string;
-}
-
-export interface CreateMigrationRequest {
-	sql: string;
-}
 
 export interface TableCount {
 	schema: string;

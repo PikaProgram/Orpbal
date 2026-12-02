@@ -5,12 +5,13 @@ import { useSession } from "@/auth/session";
 import {
 	api,
 	type DatabaseSchema,
-	type Migration,
 	type MigrationDiff,
 	type MyDatabase,
 	type QueryResult,
 	type TableCount,
 } from "@/lib/api";
+
+import type { Migration } from "@/lib/migrations";
 import { TablesList } from "@/components/TablesList";
 import { TableEditor } from "@/components/TableEditor";
 import { useLoad } from "@/lib/useApi";

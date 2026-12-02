@@ -6,9 +6,10 @@ import {
 	api,
 	type ExplainNode,
 	type ExplainResult,
-	type Migration,
 	type MigrationDiff,
 } from "@/lib/api";
+
+import type { Migration } from "@/lib/migrations";
 
 const sqlExtensions = [sql({ dialect: PostgreSQL, upperCaseKeywords: true })];
 
@@ -51,7 +52,7 @@ export function SqlEditor(props: {
 		if (!createSql.trim()) return;
 		setCreateBusy(true);
 		setCreateError(null);
-		api(`/databases/${connectionId}/migrations`, { method: "POST", body: { sql: createSql }, csrf })
+		api(`/databases/${connectionId}/migrations`, { method: "POST", body: { sql_up: createSql }, csrf })
 			.then(() => {
 				setCreateSql("");
 				onMutated();
@@ -348,13 +349,13 @@ function MigrationCard(props: {
 	setSaveError: (error: string | null) => void;
 }) {
 	const { migration, connectionId, csrf, canEdit, isEditing, setParam, onMutated, setSaveError } = props;
-	const [editorSql, setEditorSql] = useState(migration.sql);
+	const [editorSql, setEditorSql] = useState(migration.sql_up);
 	const [explainState, setExplainState] = useState<RunnerOutput | null>(null);
 	const [busy, setBusy] = useState(false);
 
 	const explain = async (analyze: boolean) => {
 		// When the inline editor is open its contents win over the stored SQL.
-		const sqlText = isEditing ? editorSql : migration.sql;
+		const sqlText = isEditing ? editorSql : migration.sql_up;
 		if (!sqlText.trim()) {
 			setExplainState({ kind: "error", message: "SQL is empty." });
 			return;
@@ -375,21 +376,13 @@ function MigrationCard(props: {
 		}
 	};
 
-	const execute = () => {
-		setBusy(true);
-		api(`/databases/${connectionId}/migrations/${migration.id}/execute`, { method: "POST", csrf })
-			.then(() => onMutated())
-			.catch((error: unknown) => setSaveError(messageOf(error)))
-			.finally(() => setBusy(false));
-	};
-
 	const saveEdit = () => {
 		if (!editorSql.trim()) return;
 		setBusy(true);
 		setSaveError(null);
 		api(`/databases/${connectionId}/migrations/${migration.id}`, {
 			method: "PATCH",
-			body: { sql: editorSql },
+			body: { sql_up: editorSql },
 			csrf,
 		})
 			.then(() => onMutated())
@@ -403,8 +396,7 @@ function MigrationCard(props: {
 				<div className="flex flex-wrap items-center gap-2 text-xs">
 					<span className="mono font-bold">v{migration.version}</span>
 					<span className={`border px-2 py-1 ${statusClass(migration.status)}`}>{migration.status}</span>
-					<span className="text-dim">{migration.executor_username || `#${migration.executor_id}`}</span>
-					{migration.status !== "pending" && <span className="mono text-dim">{migration.executed_at}</span>}
+					{migration.author_username && <span className="text-dim">by {migration.author_username}</span>}
 				</div>
 				<div className="flex items-center gap-2">
 					{migration.status === "success" && (
@@ -418,11 +410,6 @@ function MigrationCard(props: {
 					)}
 					{canEdit && migration.status !== "success" && (
 						<>
-							{migration.status === "pending" && (
-								<button type="button" disabled={busy} className="text-xs text-brass-lit hover:underline" onClick={execute}>
-									Execute
-								</button>
-							)}
 							<button
 								type="button"
 								className="text-xs text-dim underline hover:text-foreground"
@@ -457,9 +444,9 @@ function MigrationCard(props: {
 						</div>
 					</div>
 				) : (
-					<pre className="mono max-h-40 overflow-auto whitespace-pre-wrap text-xs text-dim">{migration.sql}</pre>
+				<pre className="mono max-h-40 overflow-auto whitespace-pre-wrap text-xs text-dim">{migration.sql_up}</pre>
 				)}
-				{canEdit && migration.status === "pending" && (
+				{canEdit && migration.status === "draft" && (
 					<div className="mt-2 flex flex-wrap items-center gap-2 border-t border-seam pt-2">
 						<span className="text-xs text-dim">Execution plan:</span>
 						<button type="button" disabled={busy} className="text-xs text-brass-lit hover:underline" onClick={() => void explain(false)}>

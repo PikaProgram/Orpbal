@@ -1148,7 +1148,7 @@ function ReviewModal(props: {
 		try {
 			await api(`/databases/${connectionId}/migrations`, {
 				method: "POST",
-				body: { sql: sqlText },
+				body: { sql_up: sqlText },
 				csrf,
 			});
 			onClose();
