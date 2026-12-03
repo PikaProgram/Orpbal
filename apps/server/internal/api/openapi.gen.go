@@ -996,7 +996,7 @@ type ExplainDatabaseQueryParams struct {
 
 // ListMigrationsParams defines parameters for ListMigrations.
 type ListMigrationsParams struct {
-	// HideRollback When true, hide execution pairs cancelled by a successful rollback (failed attempts remain visible)
+	// HideRollback When true, hide migrations whose executions were all cancelled by a successful rollback (failed attempts remain visible)
 	HideRollback *bool `form:"hide_rollback,omitempty" json:"hide_rollback,omitempty"`
 }
 
