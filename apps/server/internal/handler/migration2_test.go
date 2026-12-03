@@ -142,8 +142,10 @@ func TestRejectFlow(t *testing.T) {
 
 	// The never-run execution is gone; approval rows remain for audit with
 	// the rejected row carrying the comment.
-	var execCount int
-	if err := env.adminDB.QueryRow(`SELECT count(*) FROM migration_executions WHERE id = $1`, executionID).Scan(&execCount); err != nil {
+	execCount, err := env.client.MigrationExecution.Query().
+		Where(migrationexecution.ID(executionID)).
+		Count(context.Background())
+	if err != nil {
 		t.Fatalf("count executions: %v", err)
 	}
 	if execCount != 0 {

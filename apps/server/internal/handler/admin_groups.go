@@ -54,21 +54,11 @@ func (h *Handler) CreateGroup(c *gin.Context, _ api.CreateGroupParams) {
 		h.fail(c, err, "create group")
 		return
 	}
-	user := h.currentUser(c)
-	if user == nil {
-		writeError(c, http.StatusUnauthorized, "unauthorized", "authentication required")
-		return
-	}
-	// The founder becomes the group's leader; without a leader no approval
-	// row can ever be decided, so a freshly created group would stall review.
-	if _, err := h.client.GroupMembership.Create().
-		SetGroupID(created.ID).
-		SetUserID(user.ID).
-		SetRole(groupmembership.RoleLeader).
-		Save(c.Request.Context()); err != nil {
-		h.fail(c, err, "create founder membership")
-		return
-	}
+	// Creating a group deliberately does not make the platform admin a
+	// member. Group membership is what grants database access, so adding the
+	// founder here would give admins implicit access to every granted
+	// database, contrary to the platform-admin separation rule. The admin
+	// explicitly adds members and promotes one of them to leader afterwards.
 	c.JSON(http.StatusCreated, toAPIGroup(created))
 }
 
@@ -99,9 +89,14 @@ func (h *Handler) GetGroup(c *gin.Context, id api.Id) {
 	}
 
 	members := make([]api.User, 0, len(memberships))
+	var leaderID *int
 	for _, membership := range memberships {
 		if membership.Edges.User != nil {
 			members = append(members, toAPIUser(membership.Edges.User))
+		}
+		if membership.Role == groupmembership.RoleLeader && leaderID == nil {
+			id := membership.UserID
+			leaderID = &id
 		}
 	}
 	grantList := make([]api.Grant, 0, len(grants))
@@ -115,6 +110,7 @@ func (h *Handler) GetGroup(c *gin.Context, id api.Id) {
 		Description: item.Description,
 		CreatedAt:   item.CreatedAt,
 		UpdatedAt:   item.UpdatedAt,
+		LeaderId:    leaderID,
 		Members:     members,
 		Grants:      grantList,
 	})
@@ -157,6 +153,17 @@ func (h *Handler) DeleteGroup(c *gin.Context, id api.Id, _ api.DeleteGroupParams
 		h.fail(c, err, "get group for delete")
 		return
 	}
+	memberships, err := h.client.GroupMembership.Query().
+		Where(groupmembership.GroupID(id)).
+		All(ctx)
+	if err != nil {
+		h.fail(c, err, "list members for delete")
+		return
+	}
+	memberIDs := make([]int, 0, len(memberships))
+	for _, membership := range memberships {
+		memberIDs = append(memberIDs, membership.UserID)
+	}
 
 	tx, err := h.client.Tx(ctx)
 	if err != nil {
@@ -182,11 +189,17 @@ func (h *Handler) DeleteGroup(c *gin.Context, id api.Id, _ api.DeleteGroupParams
 		h.fail(c, err, "commit group delete")
 		return
 	}
+	if err := h.sessions.RevokeUsersSessions(ctx, memberIDs...); err != nil {
+		h.fail(c, err, "revoke group member sessions")
+		return
+	}
 	c.Status(http.StatusNoContent)
 }
 
-// AddGroupMember adds a user to a group idempotently.
-func (h *Handler) AddGroupMember(c *gin.Context, id api.Id, userId api.UserId, _ api.AddGroupMemberParams) {
+// AddGroupMember adds a user to a group idempotently and optionally makes the
+// user the group's only leader. Leader changes are transactional so a group
+// never ends up with two leaders.
+func (h *Handler) AddGroupMember(c *gin.Context, id api.Id, userId api.UserId, params api.AddGroupMemberParams) {
 	ctx := c.Request.Context()
 	if _, err := h.client.Group.Get(ctx, id); err != nil {
 		h.fail(c, err, "get group for membership")
@@ -196,22 +209,65 @@ func (h *Handler) AddGroupMember(c *gin.Context, id api.Id, userId api.UserId, _
 		h.fail(c, err, "get user for membership")
 		return
 	}
-	exists, err := h.client.GroupMembership.Query().
-		Where(groupmembership.GroupID(id), groupmembership.UserID(userId)).
-		Exist(ctx)
+
+	role := groupmembership.RoleMember
+	explicitRole := params.Role != nil
+	if explicitRole && *params.Role == api.Leader {
+		role = groupmembership.RoleLeader
+	}
+
+	tx, err := h.client.Tx(ctx)
 	if err != nil {
-		h.fail(c, err, "check membership")
+		h.fail(c, err, "begin membership change")
 		return
 	}
-	if !exists {
-		_, err = h.client.GroupMembership.Create().
-			SetGroupID(id).
-			SetUserID(userId).
-			Save(ctx)
-		if err != nil && !ent.IsConstraintError(err) {
-			h.fail(c, err, "create membership")
+	if role == groupmembership.RoleLeader {
+		if err := tx.GroupMembership.Update().
+			Where(
+				groupmembership.GroupID(id),
+				groupmembership.RoleEQ(groupmembership.RoleLeader),
+				groupmembership.UserIDNEQ(userId),
+			).
+			SetRole(groupmembership.RoleMember).
+			Exec(ctx); err != nil {
+			_ = tx.Rollback()
+			h.fail(c, err, "demote previous leader")
 			return
 		}
+	}
+
+	membership, err := tx.GroupMembership.Query().
+		Where(groupmembership.GroupID(id), groupmembership.UserID(userId)).
+		Only(ctx)
+	switch {
+	case ent.IsNotFound(err):
+		_, err = tx.GroupMembership.Create().
+			SetGroupID(id).
+			SetUserID(userId).
+			SetRole(role).
+			Save(ctx)
+	case err == nil && explicitRole:
+		err = tx.GroupMembership.UpdateOneID(membership.ID).
+			SetRole(role).
+			Exec(ctx)
+	case err == nil:
+		// No explicit role: an existing membership keeps its current role.
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		h.fail(c, err, "save membership")
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		h.fail(c, err, "commit membership")
+		return
+	}
+
+	// A new membership or a leader promotion can increase effective access.
+	// Invalidate the user's sessions so an old cookie cannot retain it.
+	if err := h.sessions.RevokeUserSessions(ctx, userId); err != nil {
+		h.fail(c, err, "revoke member sessions")
+		return
 	}
 	c.Status(http.StatusNoContent)
 }
@@ -231,6 +287,10 @@ func (h *Handler) RemoveGroupMember(c *gin.Context, id api.Id, userId api.UserId
 		Where(groupmembership.GroupID(id), groupmembership.UserID(userId)).
 		Exec(ctx); err != nil {
 		h.fail(c, err, "delete membership")
+		return
+	}
+	if err := h.sessions.RevokeUserSessions(ctx, userId); err != nil {
+		h.fail(c, err, "revoke removed member sessions")
 		return
 	}
 	c.Status(http.StatusNoContent)

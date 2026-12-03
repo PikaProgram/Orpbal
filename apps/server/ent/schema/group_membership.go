@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
 	"entgo.io/ent/schema/index"
@@ -49,5 +50,10 @@ func (GroupMembership) Edges() []ent.Edge {
 func (GroupMembership) Indexes() []ent.Index {
 	return []ent.Index{
 		index.Fields("user_id", "group_id").Unique(),
+		// A group has at most one leader; the partial index makes the
+		// invariant hold even when two admins change the leader concurrently.
+		index.Fields("group_id").
+			Unique().
+			Annotations(entsql.IndexWhere("role = 'leader'")),
 	}
 }

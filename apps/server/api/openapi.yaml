@@ -384,6 +384,13 @@ paths:
         - $ref: "#/components/parameters/Id"
         - $ref: "#/components/parameters/UserId"
         - $ref: "#/components/parameters/CsrfToken"
+        - name: role
+          in: query
+          required: false
+          description: When leader, the user becomes the group's only leader. Defaults to member for new memberships and leaves an existing role unchanged.
+          schema:
+            type: string
+            enum: [member, leader]
       responses:
         "204":
           description: Membership ensured
@@ -1383,6 +1390,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/User"
+        leader_id:
+          type: integer
+          nullable: true
+          description: User id of the group's single leader, or null when the group has none.
         grants:
           type: array
           items:

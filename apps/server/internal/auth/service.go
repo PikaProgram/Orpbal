@@ -289,6 +289,19 @@ func (s *Service) RevokeUserSessions(ctx context.Context, userID int) error {
 	return nil
 }
 
+// RevokeUsersSessions deletes every session belonging to any of userIDs. It is
+// used when a group's access changes so stale privileges cannot survive in an
+// already-authenticated session.
+func (s *Service) RevokeUsersSessions(ctx context.Context, userIDs ...int) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	if _, err := s.client.Session.Delete().Where(session.UserIDIn(userIDs...)).Exec(ctx); err != nil {
+		return fmt.Errorf("revoke user sessions: %w", err)
+	}
+	return nil
+}
+
 func (s *Service) revokeByRaw(ctx context.Context, rawToken string) error {
 	hash := tokenpkg.Hash(rawToken)
 	if _, err := s.client.Session.Delete().

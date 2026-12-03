@@ -97,12 +97,35 @@ func LoadMigration(ctx context.Context, client *ent.Client, connectionID, migrat
 	return entry, err
 }
 
-// CreateMigration inserts a draft migration with the next version number
-// for the connection, inside a transaction so concurrent authors stay linear.
+// migrationVersionAttempts bounds the optimistic retry loop used when two
+// authors allocate the same next version concurrently.
+const migrationVersionAttempts = 8
+
+// CreateMigration inserts a draft migration with the next version number for
+// the connection. The unique (connection_id, version) index keeps history
+// linear; a concurrent author that loses the race gets a constraint error and
+// retries against the newly committed maximum.
 func CreateMigration(ctx context.Context, client *ent.Client, userID, connectionID int, body *CreateBody) (*ent.Migration, error) {
 	if err := ValidateWrite(body); err != nil {
 		return nil, err
 	}
+	for attempt := 0; attempt < migrationVersionAttempts; attempt++ {
+		if attempt > 0 {
+			// Small, bounded backoff reduces repeated collisions under load.
+			time.Sleep(time.Duration(attempt) * 10 * time.Millisecond)
+		}
+		created, err := createMigrationOnce(ctx, client, userID, connectionID, body)
+		if err == nil {
+			return created, nil
+		}
+		if !isMigrationVersionConflict(err) {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("%w: could not allocate a migration version after concurrent updates", ErrConflict)
+}
+
+func createMigrationOnce(ctx context.Context, client *ent.Client, userID, connectionID int, body *CreateBody) (*ent.Migration, error) {
 	tx, err := client.Tx(ctx)
 	if err != nil {
 		return nil, err
@@ -145,6 +168,12 @@ func CreateMigration(ctx context.Context, client *ent.Client, userID, connection
 		return nil, err
 	}
 	return created, nil
+}
+
+// isMigrationVersionConflict reports whether err is the unique-index race for
+// (connection_id, version), as opposed to an unrelated constraint failure.
+func isMigrationVersionConflict(err error) bool {
+	return ent.IsConstraintError(err) && strings.Contains(err.Error(), "migration_connection_id_version")
 }
 
 // UpdateMigration edits a migration that has never been submitted.
@@ -258,6 +287,7 @@ func CreateExecutionWithApprovals(ctx context.Context, tx *ent.Tx, userID, conne
 func leaderOf(ctx context.Context, client *ent.Client, groupID int) (int, error) {
 	memberships, err := client.GroupMembership.Query().
 		Where(groupmembership.GroupID(groupID), groupmembership.RoleEQ(groupmembership.RoleLeader)).
+		Order(ent.Asc(groupmembership.FieldID)).
 		All(ctx)
 	if err != nil {
 		return 0, err

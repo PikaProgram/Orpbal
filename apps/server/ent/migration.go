@@ -44,7 +44,7 @@ type Migration struct {
 	MinID *int64 `json:"min_id,omitempty"`
 	// MaxID holds the value of the "max_id" field.
 	MaxID *int64 `json:"max_id,omitempty"`
-// Batch SQL with {{last_id}},{{batch_size}},{{min_id}},{{max_id}} placeholders
+	// Batch SQL with {{last_id}},{{batch_size}},{{min_id}},{{max_id}} placeholders
 	Template string `json:"template,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the MigrationQuery when eager-loading is set.

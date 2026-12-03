@@ -88,6 +88,7 @@ function GroupSection(props: {
 	const [addUserId, setAddUserId] = useState("");
 
 	const members = detail?.members ?? [];
+	const leaderId = detail?.leader_id ?? null;
 	const memberIds = new Set(members.map((member) => member.id));
 	const available = users.filter((user) => !memberIds.has(user.id));
 
@@ -119,6 +120,24 @@ function GroupSection(props: {
 				{members.map((member) => (
 					<span key={member.id} className="flex items-center gap-1 border border-seam bg-plate-raised px-2 py-1 text-xs">
 						{member.username}
+						{leaderId === member.id && <span className="text-brass-lit">leader</span>}
+						{leaderId !== member.id && (
+							<button
+								type="button"
+								disabled={mutation.busy}
+								className="text-zinc-400 hover:text-zinc-200"
+								onClick={() =>
+									void mutation.run(() =>
+										api(`/admin/groups/${group.id}/members/${member.id}?role=leader`, {
+											method: "PUT",
+											csrf,
+										}),
+									)
+								}
+							>
+								Make leader
+							</button>
+						)}
 						<button
 							type="button"
 							disabled={mutation.busy}
@@ -134,6 +153,9 @@ function GroupSection(props: {
 					</span>
 				))}
 				{members.length === 0 && <span className="text-xs text-zinc-500">No members</span>}
+				{members.length > 0 && leaderId === null && (
+					<span className="text-xs text-amber-400">No leader yet — promote one member before submitting migrations.</span>
+				)}
 			</div>
 
 			<div className="mb-3 flex flex-wrap items-end gap-2">

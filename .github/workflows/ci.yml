@@ -80,4 +80,7 @@ jobs:
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/orpbal_test?sslmode=disable
           MYSQL_SMOKE_DSN: mysql://root:test@tcp(127.0.0.1:3306)/smoketest?charset=utf8mb4
-        run: go test ./...
+        # Integration harnesses share one Postgres and target introspection
+        # sees every schema, so run packages serially to avoid cross-package
+        # schema create/drop races.
+        run: go test -p 1 ./...

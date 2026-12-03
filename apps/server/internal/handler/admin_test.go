@@ -166,6 +166,9 @@ func TestGroupsGrantsAndEffectiveAccess(t *testing.T) {
 		t.Fatalf("set editor grant status = %d", rec.Code)
 	}
 
+	// Changing a grant revokes the member's sessions, so log in again to pick
+	// up the new (higher) effective access.
+	userCookie, _ = e.login(user.Username, userPlain)
 	rec = e.do(http.MethodGet, "/api/me/databases", nil, userCookie, "")
 	databases = decode[[]api.MyDatabase](t, rec)
 	if len(databases) != 1 || databases[0].AccessLevel != api.ViewEdit {
@@ -204,6 +207,8 @@ func TestGroupsGrantsAndEffectiveAccess(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("remove member status = %d", rec.Code)
 	}
+	// Removing a membership also revokes the member's sessions.
+	userCookie, _ = e.login(user.Username, userPlain)
 	rec = e.do(http.MethodGet, "/api/me/databases", nil, userCookie, "")
 	if databases := decode[[]api.MyDatabase](t, rec); len(databases) != 1 || databases[0].AccessLevel != api.ViewOnly {
 		t.Fatalf("after editor removal databases = %+v, want view_only", databases)
@@ -226,6 +231,8 @@ func TestGroupsGrantsAndEffectiveAccess(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete viewer group status = %d", rec.Code)
 	}
+	// Deleting the group revokes the sessions of its former members.
+	userCookie, _ = e.login(user.Username, userPlain)
 	rec = e.do(http.MethodGet, "/api/me/databases", nil, userCookie, "")
 	if databases := decode[[]api.MyDatabase](t, rec); len(databases) != 0 {
 		t.Fatalf("databases after group deletion = %+v", databases)
@@ -292,5 +299,74 @@ func TestConnectionVerificationAndSecrets(t *testing.T) {
 	}
 	if stored.Port == 1 {
 		t.Fatal("failed verification persisted the new host")
+	}
+}
+
+func TestGroupLeaderManagementAndSessionRevocation(t *testing.T) {
+	e := newTestEnv(t)
+	admin, adminPlain := e.createUserDirect("admin", true, true)
+	adminCookie, adminCSRF := e.login(admin.Username, adminPlain)
+
+	user, userPlain := e.createUserDirect("leader", false, true)
+
+	rec := e.do(http.MethodPost, "/api/admin/groups", map[string]any{
+		"name": unique("leaders"),
+	}, adminCookie, adminCSRF)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create group status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	group := decode[api.Group](t, rec)
+
+	// Creating a group must not enroll the platform admin: admin is not a
+	// database-access tier.
+	rec = e.do(http.MethodGet, "/api/admin/groups/"+strconv.Itoa(group.Id), nil, adminCookie, "")
+	detail := decode[api.GroupDetail](t, rec)
+	if len(detail.Members) != 0 || detail.LeaderId != nil {
+		t.Fatalf("fresh group = %d members, leader %v; want empty", len(detail.Members), detail.LeaderId)
+	}
+
+	userCookie, _ := e.login(user.Username, userPlain)
+	rec = e.do(http.MethodPut, "/api/admin/groups/"+strconv.Itoa(group.Id)+"/members/"+strconv.Itoa(user.ID), nil, adminCookie, adminCSRF)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("add member status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = e.do(http.MethodGet, "/api/auth/session", nil, userCookie, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("session after membership grant = %d, want 401", rec.Code)
+	}
+
+	userCookie, _ = e.login(user.Username, userPlain)
+	rec = e.do(http.MethodPut, "/api/admin/groups/"+strconv.Itoa(group.Id)+"/members/"+strconv.Itoa(user.ID)+"?role=leader", nil, adminCookie, adminCSRF)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("promote leader status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = e.do(http.MethodGet, "/api/auth/session", nil, userCookie, "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("session after leader promotion = %d, want 401", rec.Code)
+	}
+
+	rec = e.do(http.MethodGet, "/api/admin/groups/"+strconv.Itoa(group.Id), nil, adminCookie, "")
+	detail = decode[api.GroupDetail](t, rec)
+	if detail.LeaderId == nil || *detail.LeaderId != user.ID {
+		t.Fatalf("leader_id = %v, want %d", detail.LeaderId, user.ID)
+	}
+	if len(detail.Members) != 1 {
+		t.Fatalf("members = %d, want 1", len(detail.Members))
+	}
+
+	// Promoting a second member demotes the first: exactly one leader remains.
+	other, _ := e.createUserDirect("leader2", false, true)
+	rec = e.do(http.MethodPut, "/api/admin/groups/"+strconv.Itoa(group.Id)+"/members/"+strconv.Itoa(other.ID), nil, adminCookie, adminCSRF)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("add second member status = %d", rec.Code)
+	}
+	rec = e.do(http.MethodPut, "/api/admin/groups/"+strconv.Itoa(group.Id)+"/members/"+strconv.Itoa(other.ID)+"?role=leader", nil, adminCookie, adminCSRF)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("promote second leader status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = e.do(http.MethodGet, "/api/admin/groups/"+strconv.Itoa(group.Id), nil, adminCookie, "")
+	detail = decode[api.GroupDetail](t, rec)
+	if detail.LeaderId == nil || *detail.LeaderId != other.ID {
+		t.Fatalf("leader_id after rotation = %v, want %d", detail.LeaderId, other.ID)
 	}
 }

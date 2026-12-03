@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"Orpbal/ent"
 	"Orpbal/ent/databasegrant"
 	"Orpbal/ent/groupmembership"
+	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationexecution"
 
 	"github.com/lib/pq"
@@ -49,7 +51,7 @@ func newSvcEnv(t *testing.T) (*ent.Client, int) {
 		t.Fatalf("create test schema: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = adminDB.Exec("DROP SCHEMA IF EXISTS "+pq.QuoteIdentifier(schema)+" CASCADE")
+		_, _ = adminDB.Exec("DROP SCHEMA IF EXISTS " + pq.QuoteIdentifier(schema) + " CASCADE")
 		_ = adminDB.Close()
 	})
 	query := parsed.Query()
@@ -196,14 +198,8 @@ func TestApproveRequiresCurrentLeader(t *testing.T) {
 
 	// Rotate leadership to another member AFTER submit: the approval row
 	// still points at the old leader, but decisions follow the CURRENT one.
+	// Demote first because the partial unique index allows only one leader.
 	newLeader := svcUser(t, client)
-	if _, err := client.GroupMembership.Create().
-		SetGroupID(approvals[0].GroupID).
-		SetUserID(newLeader.ID).
-		SetRole(groupmembership.RoleLeader).
-		Save(ctx); err != nil {
-		t.Fatalf("add new leader: %v", err)
-	}
 	if _, err := client.GroupMembership.Update().
 		Where(
 			groupmembership.GroupID(approvals[0].GroupID),
@@ -212,6 +208,13 @@ func TestApproveRequiresCurrentLeader(t *testing.T) {
 		SetRole(groupmembership.RoleMember).
 		Save(ctx); err != nil {
 		t.Fatalf("demote old leader: %v", err)
+	}
+	if _, err := client.GroupMembership.Create().
+		SetGroupID(approvals[0].GroupID).
+		SetUserID(newLeader.ID).
+		SetRole(groupmembership.RoleLeader).
+		Save(ctx); err != nil {
+		t.Fatalf("add new leader: %v", err)
 	}
 
 	if _, _, _, err := Approve(ctx, client, author.ID, approvalID); !errors.Is(err, ErrNotLeader) {
@@ -263,5 +266,52 @@ func TestValidateWriteBatch(t *testing.T) {
 	}}
 	if err := ValidateWrite(&valid); err != nil {
 		t.Fatalf("ValidateWrite(valid) = %v, want nil (time %s)", err, time.Now())
+	}
+}
+
+func TestCreateMigrationConcurrentVersions(t *testing.T) {
+	client, connectionID := newSvcEnv(t)
+	author := svcUser(t, client)
+	ctx := context.Background()
+
+	const authors = 8
+	var wg sync.WaitGroup
+	errs := make(chan error, authors)
+	for i := 0; i < authors; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := CreateMigration(ctx, client, author.ID, connectionID, &CreateBody{SqlUp: "SELECT 1"})
+			if err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent CreateMigration: %v", err)
+	}
+
+	rows, err := client.Migration.Query().
+		Where(migration.ConnectionID(connectionID)).
+		All(ctx)
+	if err != nil {
+		t.Fatalf("list migrations: %v", err)
+	}
+	if len(rows) != authors {
+		t.Fatalf("migrations = %d, want %d", len(rows), authors)
+	}
+	versions := make(map[int]bool, len(rows))
+	for _, row := range rows {
+		versions[row.Version] = true
+	}
+	if len(versions) != authors {
+		t.Fatalf("versions = %v, want %d distinct", versions, authors)
+	}
+	for version := 1; version <= authors; version++ {
+		if !versions[version] {
+			t.Fatalf("missing version %d in %v", version, versions)
+		}
 	}
 }

@@ -40,6 +40,7 @@ export interface Grant {
 }
 
 export interface GroupDetail extends Group {
+	leader_id?: number | null;
 	members: User[];
 	grants: Grant[];
 }

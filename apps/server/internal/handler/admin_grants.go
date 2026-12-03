@@ -91,6 +91,12 @@ func (h *Handler) SetGrant(c *gin.Context, id api.Id, connectionId api.Connectio
 			return
 		}
 	}
+	// The grant changes effective access for every current member. Revoke
+	// their sessions so a stale cookie cannot keep the old privilege.
+	if err := h.revokeGroupSessions(ctx, id); err != nil {
+		h.fail(c, err, "revoke group sessions")
+		return
+	}
 	c.Status(http.StatusNoContent)
 }
 
@@ -108,6 +114,10 @@ func (h *Handler) DeleteGrant(c *gin.Context, id api.Id, connectionId api.Connec
 	}
 	if count == 0 {
 		writeError(c, http.StatusNotFound, "not_found", "grant not found")
+		return
+	}
+	if err := h.revokeGroupSessions(c.Request.Context(), id); err != nil {
+		h.fail(c, err, "revoke group sessions")
 		return
 	}
 	c.Status(http.StatusNoContent)

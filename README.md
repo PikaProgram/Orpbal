@@ -104,6 +104,8 @@ Orpbal/
 | Runtime & Monorepo |	Bun 1.4+	| Package manager, workspace runner, dan bundler JavaScript yang cepat
 | Orkestrasi | Docker & Docker Compose | Containerized deployments dan pengujian integrasi terisolasi
 
+> **Catatan kompatibilitas M1/M2.** Spesifikasi M1 mewajibkan frontend *server-rendered* dengan Go template, sedangkan spesifikasi M2 mewajibkan SPA dan meminta seluruh halaman M1 dipindahkan ke SPA. Repo ini mengikuti M2: frontend adalah React SPA dan backend Go hanya melayani API. Ketentuan Go template pada M1 karena itu **digantikan** oleh ketentuan SPA M2, bukan diabaikan tanpa alasan.
+
 ---
 
 ## Prerequisites
@@ -339,6 +341,7 @@ Keputusan desain penting:
 - **Checkpoint per batch** ditulis ke database platform **setelah** commit batch di target (cross-DB 2PC ditolak); crash di antara keduanya berarti satu batch idempoten dijalankan ulang — template batch wajib idempoten.
 - **Rollback memakai SQL down asli** dari revisi migration yang dieksekusi (immutable); SQL yang pernah dieksekusi disalin ke `sql_executed` dan tidak pernah diubah.
 - **Riwayat eksekusi tidak pernah dihapus**: attempt gagal tetap terlihat; filter *Hide rollback* murni view filter berbasis pasangan execution ID (`reverted_execution_id`).
+- **Penomoran versi migration**: integer berurutan per database (`1, 2, 3, …`). Alokasi memakai `max(version)+1` di dalam transaksi; unique index `(connection_id, version)` menjaga linearitas. Jika dua pengguna membuat migration bersamaan, yang kalah balapan mendapat constraint error lalu **retry otomatis** (maksimal 8 percobaan) terhadap versi terbaru — bukan menimpa atau melompati versi.
 - **Lock recovery**: worker mati terdeteksi lewat `heartbeat_at` kedaluwarsa (`lockTTL`); job di-claim ulang worker lain, checkpoint/eksekusi diverifikasi sebelum retry.
 
 ### Dataset besar untuk pengujian batch
@@ -468,13 +471,29 @@ Orpbal menerapkan pembagian kontrol akses berjenjang:
 | Kemampuan | Platform Admin | Anggota Grup: `view_only` | Anggota Grup: `view_edit` |
 |---|:---:|:---:|:---:|
 | Mengelola User, Grup, & Koneksi Global | ✓ | X | X |
-| Melihat Database & Diagram ER Skema | ✓ | ✓ | ✓ |
-| Menjalankan Query SQL Read-Only di Konsol | ✓ | ✓ | ✓ |
-| Melihat Baris Tabel & Statistik | ✓ | ✓ | ✓ |
-| Menambah, Mengubah, atau Menghapus Baris Tabel | ✓ | X | ✓ |
-| Merancang Migrasi Baru (DDL) | ✓ | X | ✓ |
-| Mengeksekusi Migrasi yang Telah Dirancang | ✓ | X | ✓ |
-| Melihat Riwayat Migrasi & Snapshot Diff | ✓ | ✓ | ✓ |
+| Melihat Database & Diagram ER Skema | X* | ✓ | ✓ |
+| Menjalankan Query SQL Read-Only di Konsol | X* | ✓ | ✓ |
+| Melihat Baris Tabel & Statistik | X* | ✓ | ✓ |
+| Menambah, Mengubah, atau Menghapus Baris Tabel | X* | X | ✓ |
+| Merancang Migrasi Baru (DDL) | X* | X | ✓ |
+| Mengeksekusi Migrasi yang Telah Dirancang | X* | X | ✓ |
+| Melihat Riwayat Migrasi & Snapshot Diff | X* | ✓ | ✓ |
+
+`*` Platform Admin **tidak otomatis** mendapat akses isi database. Admin hanya bisa melihat/mengubah isi database jika secara eksplisit ditambahkan sebagai anggota grup yang memiliki grant, sama seperti pengguna lain. Membuat grup tidak lagi mendaftarkan admin sebagai anggota.
+
+### Group Leader
+
+Setiap grup memiliki **tepat satu leader** (dijaga partial unique index pada `group_memberships`). Leader adalah satu-satunya principal yang boleh memutuskan approval migration untuk grup tersebut. Platform Admin menetapkan leader melalui:
+
+```http
+PUT /api/admin/groups/{id}/members/{userId}?role=leader
+```
+
+UI **Groups** menyediakan tombol *Make leader*; mempromosikan anggota kedua otomatis menurunkan leader lama. Grup tanpa leader tidak dapat menyelesaikan review migration (submit ditolak) sampai admin mempromosikan salah satu anggota.
+
+### Session dan Perubahan Hak Akses
+
+Perubahan yang dapat menaikkan atau menurunkan akses efektif — menambah/menghapus anggota, mengganti leader, serta membuat/mengubah/menghapus grant — **mencabut session** pengguna yang terdampak. Pengguna harus login ulang agar cookie lama tidak mempertahankan hak akses lama. Promosi/demosi Platform Admin dan reset password juga mencabut session terkait.
 
 ---
 
@@ -657,8 +676,10 @@ cd apps/server
 # Analisis statis dan pemeriksaan kode Go
 go vet ./...
 
-# Menjalankan unit test Go dan uji skema
-go test ./...
+# Menjalankan unit test Go dan uji skema.
+# -p 1 men-serialisasi package: harness integrasi memakai schema sementara pada
+# satu PostgreSQL bersama, dan introspeksi target melihat seluruh schema.
+go test -p 1 ./...
 ```
 
 Smoke test endpoint metrik (saat compose berjalan):

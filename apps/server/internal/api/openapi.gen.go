@@ -301,6 +301,24 @@ func (e SchemaSnapshotInfoPhase) Valid() bool {
 	}
 }
 
+// Defines values for AddGroupMemberParamsRole.
+const (
+	Leader AddGroupMemberParamsRole = "leader"
+	Member AddGroupMemberParamsRole = "member"
+)
+
+// Valid indicates whether the value is a known member of the AddGroupMemberParamsRole enum.
+func (e AddGroupMemberParamsRole) Valid() bool {
+	switch e {
+	case Leader:
+		return true
+	case Member:
+		return true
+	default:
+		return false
+	}
+}
+
 // AccessLevel defines model for AccessLevel.
 type AccessLevel string
 
@@ -320,6 +338,14 @@ type Approval struct {
 	Migration      *ApprovalMigrationSummary `json:"migration,omitempty"`
 	MigrationId    int                       `json:"migration_id"`
 	Status         ApprovalStatus            `json:"status"`
+}
+
+// ApprovalDecision Outcome of an approve/reject decision, mirroring the migration state after it was recorded
+type ApprovalDecision struct {
+	// JobId Queue job id, present when the final approval queued the migration
+	JobId       *int            `json:"job_id,omitempty"`
+	MigrationId int             `json:"migration_id"`
+	Status      MigrationStatus `json:"status"`
 }
 
 // ApprovalMigrationSummary defines model for ApprovalMigrationSummary.
@@ -563,9 +589,12 @@ type GroupDetail struct {
 	Description string    `json:"description"`
 	Grants      []Grant   `json:"grants"`
 	Id          int       `json:"id"`
-	Members     []User    `json:"members"`
-	Name        string    `json:"name"`
-	UpdatedAt   time.Time `json:"updated_at"`
+
+	// LeaderId User id of the group's single leader, or null when the group has none.
+	LeaderId  *int      `json:"leader_id,omitempty"`
+	Members   []User    `json:"members"`
+	Name      string    `json:"name"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Health defines model for Health.
@@ -902,9 +931,15 @@ type RemoveGroupMemberParams struct {
 
 // AddGroupMemberParams defines parameters for AddGroupMember.
 type AddGroupMemberParams struct {
+	// Role When leader, the user becomes the group's only leader. Defaults to member for new memberships and leaves an existing role unchanged.
+	Role *AddGroupMemberParamsRole `form:"role,omitempty" json:"role,omitempty"`
+
 	// XCSRFToken Per-session CSRF token from GET /auth/session
 	XCSRFToken CsrfToken `json:"X-CSRF-Token"`
 }
+
+// AddGroupMemberParamsRole defines parameters for AddGroupMember.
+type AddGroupMemberParamsRole string
 
 // CreateUserParams defines parameters for CreateUser.
 type CreateUserParams struct {
@@ -1811,6 +1846,14 @@ func (siw *ServerInterfaceWrapper) AddGroupMember(c *gin.Context) {
 
 	// Parameter object where we will unmarshal all parameters from the context
 	var params AddGroupMemberParams
+
+	// ------------- Optional query parameter "role" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "role", c.Request.URL.Query(), &params.Role, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter role: %w", err), http.StatusBadRequest)
+		return
+	}
 
 	headers := c.Request.Header
 

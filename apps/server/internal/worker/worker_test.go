@@ -3,10 +3,10 @@ package worker
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,11 +19,11 @@ import (
 	"Orpbal/ent/schemasnapshot"
 	"Orpbal/internal/queue"
 	"Orpbal/internal/security/crypto"
-	
+
 	"Orpbal/internal/target"
 
-	"github.com/rs/zerolog"
 	_ "github.com/lib/pq"
+	"github.com/rs/zerolog"
 )
 
 var wkSeq atomic.Int64
@@ -144,7 +144,6 @@ func atoiDefault(s string, def int) (int, error) {
 	}
 	return n, nil
 }
-
 
 func mustEncrypt(t *testing.T, cipher *crypto.Cipher, plain string) []byte {
 	t.Helper()
@@ -283,7 +282,7 @@ func dropTargetTable(t *testing.T, adminDB *sql.DB, schema, table string) {
 
 func TestWorkerRunsSimpleMigration(t *testing.T) {
 	r, adminDB, client, connectionID, _ := newWorkerEnv(t)
-	
+
 	table := fmt.Sprintf("w_simple_%d_%d", os.Getpid(), wkSeq.Add(1))
 	dropTargetTable(t, adminDB, "public", table)
 	t.Cleanup(func() { dropTargetTable(t, adminDB, "public", table) })
@@ -331,7 +330,7 @@ func TestWorkerRunsSimpleMigration(t *testing.T) {
 
 func TestWorkerRollbackUsesOriginalDown(t *testing.T) {
 	r, adminDB, client, connectionID, _ := newWorkerEnv(t)
-	
+
 	table := fmt.Sprintf("w_rb_%d_%d", os.Getpid(), wkSeq.Add(1))
 	dropTargetTable(t, adminDB, "public", table)
 	t.Cleanup(func() { dropTargetTable(t, adminDB, "public", table) })
@@ -387,7 +386,7 @@ func TestWorkerRollbackUsesOriginalDown(t *testing.T) {
 
 func TestWorkerBatchCheckpoints(t *testing.T) {
 	r, adminDB, client, connectionID, _ := newWorkerEnv(t)
-	
+
 	table := fmt.Sprintf("w_batch_%d_%d", os.Getpid(), wkSeq.Add(1))
 	dropTargetTable(t, adminDB, "public", table)
 	t.Cleanup(func() { dropTargetTable(t, adminDB, "public", table) })
@@ -493,7 +492,7 @@ func TestWorkerBatchCheckpoints(t *testing.T) {
 
 func TestWorkerBatchCancel(t *testing.T) {
 	r, adminDB, client, connectionID, _ := newWorkerEnv(t)
-	
+
 	table := fmt.Sprintf("w_bcancel_%d_%d", os.Getpid(), wkSeq.Add(1))
 	dropTargetTable(t, adminDB, "public", table)
 	t.Cleanup(func() { dropTargetTable(t, adminDB, "public", table) })
@@ -571,7 +570,9 @@ func TestWorkerBatchCancel(t *testing.T) {
 	// Wait for the first checkpoint (batches_done >= 1) before cancelling.
 	q := r.queue
 	var cancelErr error
-	deadline := time.Now().Add(10 * time.Second)
+	// Generous deadlines: when the whole test suite runs in parallel the
+	// shared Postgres instance can be busy with the large-dataset test.
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		row, err := client.MigrationJob.Query().Where(migrationjob.ID(job.ID)).Only(ctx)
 		if err != nil {
@@ -586,7 +587,7 @@ func TestWorkerBatchCancel(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	terminalDeadline := time.Now().Add(20 * time.Second)
+	terminalDeadline := time.Now().Add(60 * time.Second)
 	terminal := false
 	for time.Now().Before(terminalDeadline) {
 		row, err := client.MigrationJob.Query().Where(migrationjob.ID(job.ID)).Only(ctx)
@@ -607,7 +608,7 @@ func TestWorkerBatchCancel(t *testing.T) {
 		t.Fatalf("RequestCancel: %v", cancelErr)
 	}
 	if !terminal {
-		t.Fatalf("job did not reach partial/cancelled within 20s")
+		t.Fatalf("job did not reach partial/cancelled within 60s")
 	}
 
 	row := jobRow(t, client, job.ID)

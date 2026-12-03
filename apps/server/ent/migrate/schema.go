@@ -3,6 +3,7 @@
 package migrate
 
 import (
+	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/dialect/sql/schema"
 	"entgo.io/ent/schema/field"
 )
@@ -111,6 +112,14 @@ var (
 				Name:    "groupmembership_user_id_group_id",
 				Unique:  true,
 				Columns: []*schema.Column{GroupMembershipsColumns[4], GroupMembershipsColumns[3]},
+			},
+			{
+				Name:    "groupmembership_group_id",
+				Unique:  true,
+				Columns: []*schema.Column{GroupMembershipsColumns[3]},
+				Annotation: &entsql.IndexAnnotation{
+					Where: "role = 'leader'",
+				},
 			},
 		},
 	}
