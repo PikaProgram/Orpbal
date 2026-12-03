@@ -110,10 +110,10 @@ services:
 
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.116.0
-    command: ["--config=/etc/otel/config.yaml"]
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    
     volumes:
-      - ./observability/otel-collector-config.yaml:/etc/otel/config.yaml:ro
+      - ./observability/otel-collector-config.yaml:/etc/otelcol-contrib/config.yaml:ro
     environment:
       APP_ENV: ${APP_ENV:-development}
     ports:
@@ -136,6 +136,7 @@ services:
     restart: unless-stopped
 
   tempo:
+    user: "root"
     image: grafana/tempo:2.6.1
     command: ["-config.file=/etc/tempo/config.yaml"]
     volumes:

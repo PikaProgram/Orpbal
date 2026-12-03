@@ -47,16 +47,8 @@ exporters:
       insecure: true
   loki:
     endpoint: http://loki:3100/loki/api/v1/push
-    tenant_id: default
-    labels:
-      resource:
-        service.name: service_name
-        deployment.environment: environment
-      record:
-        severity_text: severity
-        event: event
   debug:
-    verbosity: normalized
+    verbosity: basic
 
 service:
   telemetry:
