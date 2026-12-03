@@ -39,15 +39,10 @@ const claimGrace = 30 * time.Second
 // interpolated into the probe SQL (same rule as internal/target dialects).
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
-// sqlStateRe pulls a five-character SQLSTATE (e.g. 40P01) out of a driver
-// error string for structured logs.
-var sqlStateRe = regexp.MustCompile(`\b([0-9]{2}[0-9A-Z]{3})\b`)
-
+// sqlState delegates to the typed driver-error extractor (pq.Error / mysql.
+// MySQLError) so SQLSTATE never has to be guessed from free-form text.
 func sqlState(err error) string {
-	if err == nil {
-		return ""
-	}
-	return sqlStateRe.FindString(err.Error())
+	return target.SQLState(err)
 }
 
 // hasBatchScope reports whether a compensation template is range-scoped. An
@@ -156,6 +151,19 @@ func (r *Runner) run(ctx context.Context, workerID string, job *queue.ClaimedJob
 		return
 	}
 
+	// SQL log context: the execution's actor plus correlation IDs ride on ctx
+	// so every target SQL event below (sql_start/sql_commit/sql_error and the
+	// batch probe) carries actor, database, and job/execution/attempt IDs.
+	ctx = target.WithActor(ctx, fmt.Sprintf("user:%d", exec.ActorID))
+	ctx = target.WithCorrelation(ctx, map[string]any{
+		"job_id":        job.ID,
+		"execution_id":  job.ExecutionID,
+		"migration_id":  mig.ID,
+		"connection_id": job.ConnectionID,
+		"attempt":       job.Attempts,
+		"worker_id":     workerID,
+	})
+
 	t, err := r.targets.Open(ctx, r.client, job.ConnectionID)
 	if err != nil {
 		log.Error().Err(err).Str("status", "failed").Msg("open target")
@@ -255,6 +263,8 @@ func (r *Runner) runNonBatch(ctx context.Context, log zerolog.Logger, workerID s
 		return exec.Kind, migrationexecution.StatusFailed
 	}
 	log.Info().Str("event", "exec_start").Str("status", "running").
+		Str("actor", fmt.Sprintf("user:%d", exec.ActorID)).
+		Str("database", t.Database()).
 		Str("sql", truncate(statement)).Msg("executing statement")
 
 	if err := r.captureSnapshot(ctx, t, exec.ID, mig.ID, schemasnapshot.PhaseBefore); err != nil {
@@ -266,6 +276,8 @@ func (r *Runner) runNonBatch(ctx context.Context, log zerolog.Logger, workerID s
 	affected, execErr := t.ExecuteArgs(ctx, statement, nil)
 	if execErr != nil {
 		log.Error().Err(execErr).Str("event", "exec_rollback").Str("status", "failed").
+			Str("actor", fmt.Sprintf("user:%d", exec.ActorID)).
+			Str("database", t.Database()).
 			Str("sql", truncate(statement)).Str("sqlstate", sqlState(execErr)).
 			Int64("duration_ms", time.Since(start).Milliseconds()).
 			Msg("statement failed; transaction rolled back")
@@ -277,6 +289,7 @@ func (r *Runner) runNonBatch(ctx context.Context, log zerolog.Logger, workerID s
 		commitEvent = "rollback_commit"
 	}
 	log.Info().Str("event", commitEvent).Str("status", "success").
+		Str("database", t.Database()).
 		Int64("rows", affected).
 		Int64("duration_ms", time.Since(start).Milliseconds()).Msg("statement committed")
 
@@ -326,6 +339,8 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 		return exec.Kind, migrationexecution.StatusFailed
 	}
 	log.Info().Str("event", "exec_start").Str("status", "running").
+		Str("actor", fmt.Sprintf("user:%d", exec.ActorID)).
+		Str("database", t.Database()).
 		Str("sql", truncate(template)).Msg("starting batch migration")
 
 	if err := r.captureSnapshot(ctx, t, exec.ID, mig.ID, schemasnapshot.PhaseBefore); err != nil {
@@ -405,12 +420,16 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 
 		batchNo := batchesDone + 1
 		log.Info().Str("event", "batch_start").Str("status", "running").
+			Str("actor", fmt.Sprintf("user:%d", exec.ActorID)).
+			Str("database", t.Database()).
 			Int("batch", batchNo).Int64("lower", last).Int64("upper", upper).
 			Str("sql", truncate(statement)).Msg("executing batch")
 		batchStart := time.Now()
 		affected, err := t.ExecuteArgs(ctx, statement, nil)
 		if err != nil {
 			log.Error().Err(err).Str("event", "batch_rollback").Str("status", "failed").
+				Str("actor", fmt.Sprintf("user:%d", exec.ActorID)).
+				Str("database", t.Database()).
 				Int("batch", batchNo).Int64("lower", last).Int64("upper", upper).
 				Str("sqlstate", sqlState(err)).Int64("duration_ms", time.Since(batchStart).Milliseconds()).
 				Msg("batch failed; only this batch transaction rolled back")
@@ -434,6 +453,7 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 		log.Info().
 			Str("event", "batch_commit").
 			Str("status", "success").
+			Str("database", t.Database()).
 			Int("batch", batchesDone).
 			Int64("lower", last).
 			Int64("upper", upper).
@@ -760,7 +780,10 @@ func (r *Runner) recordBatch(ctx context.Context, executionID, index int, lower,
 
 // captureSnapshot introspects the target and stores the JSON blob as one
 // phase of the execution's snapshot pair (worker-local copy of the handler
-// pattern; the worker must not import internal/handler).
+// pattern; the worker must not import internal/handler). (execution, phase)
+// is unique, and a reclaimed lease re-runs the same execution, so a
+// re-captured phase replaces the previous JSON instead of colliding with it —
+// the snapshot pair is the execution's current state, not attempt history.
 func (r *Runner) captureSnapshot(ctx context.Context, t *target.Target, executionID, migrationID int, phase schemasnapshot.Phase) error {
 	schema, err := t.IntrospectSchema(ctx)
 	if err != nil {
@@ -770,12 +793,21 @@ func (r *Runner) captureSnapshot(ctx context.Context, t *target.Target, executio
 	if err != nil {
 		return err
 	}
-	return r.client.SchemaSnapshot.Create().
-		SetExecutionID(executionID).
-		SetMigrationID(migrationID).
-		SetPhase(phase).
-		SetJSON(string(blob)).
-		Exec(ctx)
+	existing, qErr := r.client.SchemaSnapshot.Query().
+		Where(schemasnapshot.ExecutionID(executionID), schemasnapshot.PhaseEQ(phase)).
+		First(ctx)
+	if ent.IsNotFound(qErr) {
+		return r.client.SchemaSnapshot.Create().
+			SetExecutionID(executionID).
+			SetMigrationID(migrationID).
+			SetPhase(phase).
+			SetJSON(string(blob)).
+			Exec(ctx)
+	}
+	if qErr != nil {
+		return qErr
+	}
+	return existing.Update().SetJSON(string(blob)).Exec(ctx)
 }
 
 // truncate caps logged SQL so huge templates never flood the logs.

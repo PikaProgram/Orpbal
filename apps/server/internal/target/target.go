@@ -10,6 +10,8 @@ import (
 
 	"Orpbal/internal/api"
 	"Orpbal/internal/schema/build"
+
+	"github.com/rs/zerolog"
 )
 
 // QueryTimeout bounds every query against a managed target.
@@ -30,14 +32,22 @@ type Dialect interface {
 	Explain(ctx context.Context, db *sql.DB, statement string, analyze bool) (ExplainResult, error)
 }
 
-// Target is one managed database connection: its pool handle plus the engine dialect.
+// Target is one managed database connection: its pool handle plus the engine
+// dialect. logger/database feed the structured SQL log (sql_start/sql_commit/
+// sql_error per statement); both stay empty on bare struct-literal Targets in
+// unit tests, which then emit nothing.
 type Target struct {
-	db      *sql.DB
-	dialect Dialect
+	db       *sql.DB
+	dialect  Dialect
+	logger   zerolog.Logger
+	database string
 }
 
 // Dialect exposes the engine adapter (identifier quoting for worker SQL).
 func (t *Target) Dialect() Dialect { return t.dialect }
+
+// Database names the managed target in SQL log lines; "" on smoke-test targets.
+func (t *Target) Database() string { return t.database }
 
 // ErrInvalidMutation wraps dialect mutation validation errors so handlers can
 // map them to 400.
@@ -45,20 +55,34 @@ var ErrInvalidMutation = errors.New("invalid mutation request")
 
 // Query executes one statement using the dialect's read-only guard and
 // transaction strategy, returning a result set when the statement produces
-// rows.
+// rows. Every execution is logged: start, commit (row count + duration), or
+// error (SQLSTATE) plus rollback when the read-only transaction aborts.
 func (t *Target) Query(ctx context.Context, statement string, limit int) (columns []string, rows [][]any, err error) {
 	ctx, span := statementSpan(ctx, t.dialect, statement, "SELECT")
 	defer func() { finishStatementSpan(span, err) }()
 
+	log := t.event(ctx).With().
+		Str("event", "sql_start").
+		Str("status", "running").
+		Str("mode", "read_only").
+		Str("operation", "SELECT").
+		Str("sql", truncateSQL(statement)).
+		Fields(t.meta(ctx)).
+		Logger()
+	log.Info().Msg("SQL statement started")
+
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 
+	start := time.Now()
 	if err := t.dialect.GuardRead(statement); err != nil {
+		t.queryFailed(ctx, log, start, err, nil)
 		return nil, nil, err
 	}
 
 	tx, err := t.dialect.BeginReadOnly(ctx, t.db)
 	if err != nil {
+		t.queryFailed(ctx, log, start, err, nil)
 		return nil, nil, fmt.Errorf("begin read-only transaction: %w", err)
 	}
 
@@ -70,12 +94,22 @@ func (t *Target) Query(ctx context.Context, statement string, limit int) (column
 		rs, err = t.db.QueryContext(ctx, statement)
 	}
 	if err != nil {
+		t.queryFailed(ctx, log, start, err, func() {
+			if tx != nil {
+				_ = tx.Rollback()
+			}
+		})
 		return nil, nil, fmt.Errorf("execute query: %w", err)
 	}
 	defer rs.Close()
 
 	columns, err = rs.Columns()
 	if err != nil {
+		t.queryFailed(ctx, log, start, err, func() {
+			if tx != nil {
+				_ = tx.Rollback()
+			}
+		})
 		return nil, nil, fmt.Errorf("read columns: %w", err)
 	}
 
@@ -86,17 +120,59 @@ func (t *Target) Query(ctx context.Context, statement string, limit int) (column
 			pointers[i] = &values[i]
 		}
 		if err := rs.Scan(pointers...); err != nil {
+			t.queryFailed(ctx, log, start, err, func() {
+				if tx != nil {
+					_ = tx.Rollback()
+				}
+			})
 			return nil, nil, fmt.Errorf("scan row: %w", err)
 		}
 		rows = append(rows, values)
 	}
 	if err := rs.Err(); err != nil {
+		t.queryFailed(ctx, log, start, err, func() {
+			if tx != nil {
+				_ = tx.Rollback()
+			}
+		})
 		return nil, nil, fmt.Errorf("iterate rows: %w", err)
 	}
 	if tx != nil {
-		return columns, rows, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			t.queryFailed(ctx, log, start, err, nil)
+			return nil, nil, err
+		}
+		t.queryCommitted(ctx, log, start, len(rows), 0)
+		return columns, rows, nil
 	}
+	t.queryCommitted(ctx, log, start, len(rows), 0)
 	return columns, rows, nil
+}
+
+// queryCommitted lands the success event for a finished statement.
+func (t *Target) queryCommitted(ctx context.Context, base zerolog.Logger, start time.Time, rows int, affected int64) {
+	base = base.With().Str("event", "sql_commit").Str("status", "ok").
+		Int64("duration_ms", time.Since(start).Milliseconds()).Logger()
+	event := base.Info()
+	if rows > 0 {
+		event = event.Int("rows", rows)
+	}
+	if affected > 0 {
+		event = event.Int64("affected", affected)
+	}
+	event.Msg("SQL statement committed")
+}
+
+// queryFailed lands the error + rollback events for a failed statement.
+func (t *Target) queryFailed(ctx context.Context, base zerolog.Logger, start time.Time, err error, rollback func()) {
+	base = base.With().Str("event", "sql_error").Str("status", "error").
+		Str("sqlstate", SQLState(err)).
+		Int64("duration_ms", time.Since(start).Milliseconds()).Logger()
+	base.Error().Err(err).Msg("SQL statement failed")
+	if rollback != nil {
+		rollback()
+		base.Info().Str("event", "sql_rollback").Str("status", "rolled_back").Msg("SQL transaction rolled back")
+	}
 }
 
 // Execute runs one statement in a writable transaction: commit on success,
@@ -108,6 +184,7 @@ func (t *Target) Execute(ctx context.Context, statement string) error {
 
 // ExecuteArgs runs one parameterized statement in a writable transaction and
 // returns the number of affected rows. Used by row mutations and migrations.
+// Start, result, and commit/rollback are logged as separate events.
 func (t *Target) ExecuteArgs(ctx context.Context, statement string, args []any) (affected int64, err error) {
 	if err := ReadableStatement(statement); err != nil {
 		return 0, err
@@ -115,26 +192,43 @@ func (t *Target) ExecuteArgs(ctx context.Context, statement string, args []any) 
 	ctx, span := statementSpan(ctx, t.dialect, statement, "")
 	defer func() { finishStatementSpan(span, err) }()
 
+	log := t.event(ctx).With().
+		Str("event", "sql_start").
+		Str("status", "running").
+		Str("mode", "write").
+		Str("operation", firstKeyword(statement)).
+		Str("sql", truncateSQL(statement)).
+		Str("params", formatParams(args)).
+		Fields(t.meta(ctx)).
+		Logger()
+	log.Info().Msg("SQL statement started")
+
 	ctx, cancel := context.WithTimeout(ctx, QueryTimeout)
 	defer cancel()
 
+	start := time.Now()
 	tx, err := t.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: false})
 	if err != nil {
+		t.queryFailed(ctx, log, start, err, nil)
 		return 0, fmt.Errorf("begin transaction: %w", err)
 	}
 	result, err := tx.ExecContext(ctx, statement, args...)
 	if err != nil {
 		tx.Rollback()
+		t.queryFailed(ctx, log, start, err, func() {})
 		return 0, fmt.Errorf("execute statement: %w", err)
 	}
 	affected, err = result.RowsAffected()
 	if err != nil {
 		tx.Rollback()
+		t.queryFailed(ctx, log, start, err, func() {})
 		return 0, fmt.Errorf("read affected rows: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
+		t.queryFailed(ctx, log, start, err, nil)
 		return 0, fmt.Errorf("commit transaction: %w", err)
 	}
+	t.queryCommitted(ctx, log, start, 0, affected)
 	return affected, nil
 }
 
@@ -148,11 +242,31 @@ func (t *Target) Explain(ctx context.Context, statement string, analyze bool) (r
 	}
 	ctx, span := statementSpan(ctx, t.dialect, statement, "EXPLAIN")
 	defer func() { finishStatementSpan(span, err) }()
-	return t.dialect.Explain(ctx, t.db, statement, analyze)
+
+	log := t.event(ctx).With().
+		Str("event", "sql_start").
+		Str("status", "running").
+		Str("mode", "read_only").
+		Str("operation", "EXPLAIN").
+		Bool("analyze", analyze).
+		Str("sql", truncateSQL(statement)).
+		Fields(t.meta(ctx)).
+		Logger()
+	log.Info().Msg("EXPLAIN started")
+
+	start := time.Now()
+	result, err = t.dialect.Explain(ctx, t.db, statement, analyze)
+	if err != nil {
+		t.queryFailed(ctx, log, start, err, nil)
+		return ExplainResult{}, err
+	}
+	t.queryCommitted(ctx, log, start, len(result.Rows), 0)
+	return result, nil
 }
 
 // IntrospectSchema reports the database schema (tables, columns, constraints,
-// indexes) for the target's engine.
+// indexes) for the target's engine. The three introspection statements run
+// through Query, so each one is logged with event/actor/database attributes.
 func (t *Target) IntrospectSchema(ctx context.Context) (api.DatabaseSchema, error) {
 	cols, colRows, err := t.Query(ctx, t.dialect.ColumnsSQL(), 0)
 	if err != nil {

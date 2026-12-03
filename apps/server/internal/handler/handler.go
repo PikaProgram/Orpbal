@@ -28,13 +28,15 @@ var _ api.ServerInterface = (*Handler)(nil)
 
 // New builds the HTTP handler.
 func New(client *ent.Client, sessions *auth.Service, cipher *crypto.Cipher, secure bool, logger zerolog.Logger) *Handler {
+	manager := target.NewManager(nil, cipher)
+	manager.SetLogger(logger)
 	return &Handler{
 		client:   client,
 		sessions: sessions,
 		cipher:   cipher,
 		secure:   secure,
 		logger:   logger,
-		manager:  target.NewManager(nil, cipher),
+		manager:  manager,
 	}
 }
 

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -15,7 +16,8 @@ import (
 
 // authorizedTarget authenticates, checks effective access (require == ""
 // means any effective access, otherwise the level must equal require), then
-// opens the target for the connection.
+// opens the target for the connection. The acting user rides on the request
+// context so every SQL execution against this target logs its actor.
 func (h *Handler) authorizedTarget(c *gin.Context, id api.Id, require databasegrant.AccessLevel) (*target.Target, bool) {
 	user := h.currentUser(c)
 	if user == nil {
@@ -44,5 +46,6 @@ func (h *Handler) authorizedTarget(c *gin.Context, id api.Id, require databasegr
 		h.fail(c, err, "open target")
 		return nil, false
 	}
+	c.Request = c.Request.WithContext(target.WithActor(c.Request.Context(), fmt.Sprintf("user:%d", user.ID)))
 	return t, true
 }

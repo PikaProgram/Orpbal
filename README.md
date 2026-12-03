@@ -452,6 +452,21 @@ Credential, DSN, cookie, token, serta session identifier dihapus oleh `attribute
 
 > Log JSON adalah default di semua mode sehingga field `trace_id`/`span_id` selalu dapat diekstrak. `LOG_FORMAT=console` hanya untuk development lokal. Tanpa `OTEL_EXPORTER_OTLP_ENDPOINT`, span JSON tetap ditulis ke stdout; dengan endpoint, span/log dikirim ke Collector.
 
+### Event log per eksekusi SQL (dua lapis, termasuk read-only)
+
+Aktivitas SQL terhadap database target tercatat dalam dua lapis yang saling melengkapi:
+
+1. **Lapis aktivitas (per request, `internal/handler/activity.go`)** — `query_start`/`query_result`/`query_rollback`, `explain_start`/`explain_result`/`explain_rollback`, `mutation_*`, `schema_introspection`, `table_counts`: actor (username), `database_id`, status, durasi, jumlah baris, dan SQLSTATE. Nilai parameter dengan nama sensitif dimasuki `[REDACTED]`.
+2. **Lapis per statement (`internal/target/logging.go`)** — setiap statement yang benar-benar dikirim ke target, termasuk ketiga query introspeksi, probe cursor batch, mutasi baris, dan SQL migration dari worker: `sql_start` (sql, operation, mode read_only/write, params) lalu `sql_commit` (rows/affected, `duration_ms`) atau `sql_error` (`sqlstate`, durasi) plus `sql_rollback` bila transaksi di-rollback.
+
+```json
+{"level":"info","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","event":"sql_start","status":"running","mode":"read_only","operation":"SELECT","sql":"SELECT * FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY ...","database":"userdb","actor":"user:7","time":"2026-11-27T05:12:30Z","message":"SQL statement started"}
+{"level":"info","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","span_id":"00f067aa0ba902b7","event":"sql_commit","status":"ok","rows":42,"duration_ms":6,"time":"2026-11-27T05:12:30Z","message":"SQL statement committed"}
+{"level":"error","event":"sql_error","status":"error","operation":"SELECT","sql":"SELECT * FROM missing_table","params":"[]","database":"userdb","actor":"user:7","sqlstate":"42P01","duration_ms":2,"error":"execute query: pq: relation \"missing_table\" does not exist","time":"2026-11-27T05:12:31Z","message":"SQL statement failed"}
+```
+
+`actor` disuntik dari konteks: user terautentikasi untuk jalur API (`authorizedTarget`), pemilik eksekusi untuk jalur worker; event worker membawa ID korelasi `job_id`, `execution_id`, `migration_id`, `attempt`, dan `worker_id`. `sqlstate` diekstrak bertipe dari `pq.Error`/`mysql.MySQLError` (`target.SQLState`). Panjang teks SQL/parameter dibatasi (500 karakter + penanda `[truncated]`) dan tetap melewati redaksi `scrubText`.
+
 ---
 
 ## Role-Based Access Control (RBAC)

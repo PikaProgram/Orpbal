@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog"
 
+	"Orpbal/internal/target"
 	"Orpbal/internal/tracing"
 )
 
@@ -40,15 +41,11 @@ func redactParams(sources ...*map[string]any) string {
 	return string(blob)
 }
 
-// activitySQLState pulls a five-character SQLSTATE (e.g. 40P01) out of a
-// driver error string for structured activity logs.
-var activitySQLState = regexp.MustCompile(`\b([0-9]{2}[0-9A-Z]{3})\b`)
-
+// sqlStateOf extracts the SQLSTATE from a driver error via the typed
+// extractor (pq.Error code / mysql.MySQLError state) so the class never has
+// to be guessed from free-form text.
 func sqlStateOf(err error) string {
-	if err == nil {
-		return ""
-	}
-	return activitySQLState.FindString(err.Error())
+	return target.SQLState(err)
 }
 
 // activityLogger builds the structured, trace-correlated logger used for

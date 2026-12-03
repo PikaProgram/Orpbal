@@ -9,6 +9,8 @@ import (
 	"Orpbal/ent/databaseconnection"
 	"Orpbal/internal/security/crypto"
 	"Orpbal/internal/security/dsn"
+
+	"github.com/rs/zerolog"
 )
 
 // Manager keeps one connection pool per stored DSN and opens managed targets.
@@ -16,15 +18,23 @@ type Manager struct {
 	open   func(stored string) (*sql.DB, error)
 	cipher *crypto.Cipher
 	pools  sync.Map // stored dsn -> *sql.DB
+	logger zerolog.Logger
 }
 
 // NewManager builds a Manager; open defaults to defaultOpen, cipher may be
 // nil only when Open/InvalidateConnection are never called (smoke tests).
+// Without SetLogger, targets log SQL statements nowhere.
 func NewManager(open func(stored string) (*sql.DB, error), cipher *crypto.Cipher) *Manager {
 	if open == nil {
 		open = defaultOpen
 	}
 	return &Manager{open: open, cipher: cipher}
+}
+
+// SetLogger wires the structured SQL log target for every Target this
+// manager opens. Call once after construction; not safe concurrently.
+func (m *Manager) SetLogger(logger zerolog.Logger) {
+	m.logger = logger
 }
 
 // pool returns the cached connection for dsn, opening and caching it on first use.
@@ -66,7 +76,13 @@ func (m *Manager) Open(ctx context.Context, client *ent.Client, id int) (*Target
 	if err != nil {
 		return nil, err
 	}
-	return m.Target(stored)
+	target, err := m.Target(stored)
+	if err != nil {
+		return nil, err
+	}
+	target.logger = m.logger
+	target.database = connection.DatabaseName
+	return target, nil
 }
 
 // Target resolves one stored DSN directly (pool + dialect selection).

@@ -116,6 +116,7 @@ func main() {
 
 	q := queue.New(db, logger)
 	targets := target.NewManager(nil, cipher)
+	targets.SetLogger(logger)
 	runner := worker.NewRunner(client, q, targets, logger)
 
 	runCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
