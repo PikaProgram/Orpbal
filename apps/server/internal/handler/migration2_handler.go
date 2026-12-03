@@ -20,7 +20,8 @@ import (
 
 // ListMigrations returns the migration history for one database, newest
 // executions first. hide_rollback hides execution pairs cancelled by a later
-// successful rollback; failed attempts always stay visible.
+// successful rollback and omits migrations left with no visible execution;
+// failed attempts always stay visible.
 func (h *Handler) ListMigrations(c *gin.Context, id api.Id, params api.ListMigrationsParams) {
 	if _, ok := h.authorizedTarget(c, id, ""); !ok {
 		return
@@ -42,9 +43,27 @@ func (h *Handler) ListMigrations(c *gin.Context, id api.Id, params api.ListMigra
 	hidden := hiddenByRollback(entries)
 	result := make([]api.Migration, 0, len(entries))
 	for _, entry := range entries {
+		if params.HideRollback != nil && *params.HideRollback && allExecutionsHidden(entry, hidden) {
+			continue
+		}
 		result = append(result, h.toAPIMigration(c.Request.Context(), entry, hidden, params.HideRollback != nil && *params.HideRollback))
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+// allExecutionsHidden reports whether every execution of the migration is
+// hidden by the rollback filter; migrations without executions (drafts) are
+// never hidden.
+func allExecutionsHidden(entry *ent.Migration, hidden map[int]bool) bool {
+	if len(entry.Edges.Executions) == 0 {
+		return false
+	}
+	for _, e := range entry.Edges.Executions {
+		if !hidden[e.ID] {
+			return false
+		}
+	}
+	return true
 }
 
 // hiddenByRollback collects execution ids cancelled by a later successful

@@ -692,7 +692,7 @@ paths:
         - name: hide_rollback
           in: query
           required: false
-          description: When true, hide execution pairs cancelled by a successful rollback (failed attempts remain visible)
+          description: When true, hide migrations whose executions were all cancelled by a successful rollback (failed attempts remain visible)
           schema:
             type: boolean
             default: false

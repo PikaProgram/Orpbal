@@ -372,6 +372,83 @@ func TestHideRollbackFilterExact(t *testing.T) {
 	}
 }
 
+// TestHideRollbackHidesFullyRolledBackMigration: when every execution of a
+// migration is cancelled by a successful rollback, hide_rollback=true must
+// omit the migration row itself, not just its executions.
+func TestHideRollbackHidesFullyRolledBackMigration(t *testing.T) {
+	env := newTestEnv(t)
+	connectionID, userCookie, userCSRF, _, _ := env.newGrantedTarget("view_edit")
+
+	// Terminal states are driven by direct ent writes below, so this test
+	// does not go through the approval endpoint at all.
+	submitted := createAndSubmit(env, connectionID, userCookie, userCSRF, map[string]any{
+		"sql_up":   "SELECT 1",
+		"sql_down": "SELECT 0",
+	})
+	migrationID := submitted.Id
+	upID := submitted.Executions[0].Id
+
+	ctx := context.Background()
+	if _, err := env.client.MigrationExecution.UpdateOneID(upID).
+		SetStatus(migrationexecution.StatusSuccess).
+		SetSQLExecuted("SELECT 1").
+		SetFinishedAt(time.Now().UTC()).
+		Save(ctx); err != nil {
+		t.Fatalf("force up success: %v", err)
+	}
+	_, _ = env.client.Migration.UpdateOneID(migrationID).SetStatus(migration.StatusSuccess).Save(ctx)
+
+	rec := env.do(http.MethodPost, fmt.Sprintf("/api/databases/%d/migrations/%d/rollback", connectionID, migrationID),
+		nil, userCookie, userCSRF)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("request rollback status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rollback := decode[api.Migration](t, rec)
+	var rollbackExecID int
+	for _, e := range rollback.Executions {
+		if e.Kind == "rollback" {
+			rollbackExecID = e.Id
+		}
+	}
+	if rollbackExecID == 0 {
+		t.Fatalf("rollback execution missing: %+v", rollback.Executions)
+	}
+	if _, err := env.client.MigrationExecution.UpdateOneID(rollbackExecID).
+		SetStatus(migrationexecution.StatusSuccess).
+		SetFinishedAt(time.Now().UTC()).
+		Save(ctx); err != nil {
+		t.Fatalf("force rollback success: %v", err)
+	}
+	_, _ = env.client.Migration.UpdateOneID(migrationID).SetStatus(migration.StatusCancelled).Save(ctx)
+
+	// Filter ON: all executions are cancelled-by-rollback, so the row goes too.
+	rec = env.do(http.MethodGet, fmt.Sprintf("/api/databases/%d/migrations?hide_rollback=true", connectionID), nil, userCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("hide_rollback list status = %d", rec.Code)
+	}
+	for _, m := range decode[[]api.Migration](t, rec) {
+		if m.Id == migrationID {
+			t.Fatalf("hide_rollback=true still shows fully rolled-back migration %d (status %s, %d executions)",
+				migrationID, m.Status, len(m.Executions))
+		}
+	}
+
+	// Filter OFF: the rolled-back history stays visible.
+	rec = env.do(http.MethodGet, fmt.Sprintf("/api/databases/%d/migrations", connectionID), nil, userCookie, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain list status = %d", rec.Code)
+	}
+	found := false
+	for _, m := range decode[[]api.Migration](t, rec) {
+		if m.Id == migrationID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("plain list hides rolled-back migration %d, want visible", migrationID)
+	}
+}
+
 func TestCancelJob(t *testing.T) {
 	env := newTestEnv(t)
 	connectionID, userCookie, userCSRF, adminCookie, adminCSRF := env.newGrantedTarget("view_edit")

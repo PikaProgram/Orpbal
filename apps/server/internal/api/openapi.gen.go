@@ -322,6 +322,14 @@ type Approval struct {
 	Status         ApprovalStatus            `json:"status"`
 }
 
+// ApprovalDecision Outcome of an approve/reject decision, mirroring the migration state after it was recorded
+type ApprovalDecision struct {
+	// JobId Queue job id, present when the final approval queued the migration
+	JobId       *int            `json:"job_id,omitempty"`
+	MigrationId int             `json:"migration_id"`
+	Status      MigrationStatus `json:"status"`
+}
+
 // ApprovalMigrationSummary defines model for ApprovalMigrationSummary.
 type ApprovalMigrationSummary struct {
 	AuthorUsername string          `json:"author_username"`
@@ -961,7 +969,7 @@ type ExplainDatabaseQueryParams struct {
 
 // ListMigrationsParams defines parameters for ListMigrations.
 type ListMigrationsParams struct {
-	// HideRollback When true, hide execution pairs cancelled by a successful rollback (failed attempts remain visible)
+	// HideRollback When true, hide migrations whose executions were all cancelled by a successful rollback (failed attempts remain visible)
 	HideRollback *bool `form:"hide_rollback,omitempty" json:"hide_rollback,omitempty"`
 }
 
