@@ -162,6 +162,7 @@ function GroupSection(props: {
 				<label className="block text-xs">
 					<span className="mb-1 block text-zinc-400">Add member</span>
 					<select className="field field-sm" value={addUserId} onChange={(e) => setAddUserId(e.target.value)}>
+						<option value="">Select user…</option>
 						{available.map((user) => (
 							<option key={user.id} value={user.id}>
 								{user.username}
@@ -171,7 +172,7 @@ function GroupSection(props: {
 				</label>
 				<button
 					type="button"
-					disabled={mutation.busy || available.length === 0}
+					disabled={mutation.busy || available.length === 0 || addUserId === ""}
 					className={quietButtonClass}
 					onClick={() =>
 						void mutation.run(() =>
