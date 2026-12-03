@@ -80,6 +80,18 @@ func (f MigrationApprovalFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.MigrationApprovalMutation", m)
 }
 
+// The MigrationBatchFunc type is an adapter to allow the use of ordinary
+// function as MigrationBatch mutator.
+type MigrationBatchFunc func(context.Context, *ent.MigrationBatchMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f MigrationBatchFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.MigrationBatchMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.MigrationBatchMutation", m)
+}
+
 // The MigrationExecutionFunc type is an adapter to allow the use of ordinary
 // function as MigrationExecution mutator.
 type MigrationExecutionFunc func(context.Context, *ent.MigrationExecutionMutation) (ent.Value, error)

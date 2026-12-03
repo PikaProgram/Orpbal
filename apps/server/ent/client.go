@@ -17,6 +17,7 @@ import (
 	"Orpbal/ent/groupmembership"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/platformuser"
@@ -46,6 +47,8 @@ type Client struct {
 	Migration *MigrationClient
 	// MigrationApproval is the client for interacting with the MigrationApproval builders.
 	MigrationApproval *MigrationApprovalClient
+	// MigrationBatch is the client for interacting with the MigrationBatch builders.
+	MigrationBatch *MigrationBatchClient
 	// MigrationExecution is the client for interacting with the MigrationExecution builders.
 	MigrationExecution *MigrationExecutionClient
 	// MigrationJob is the client for interacting with the MigrationJob builders.
@@ -73,6 +76,7 @@ func (c *Client) init() {
 	c.GroupMembership = NewGroupMembershipClient(c.config)
 	c.Migration = NewMigrationClient(c.config)
 	c.MigrationApproval = NewMigrationApprovalClient(c.config)
+	c.MigrationBatch = NewMigrationBatchClient(c.config)
 	c.MigrationExecution = NewMigrationExecutionClient(c.config)
 	c.MigrationJob = NewMigrationJobClient(c.config)
 	c.PlatformUser = NewPlatformUserClient(c.config)
@@ -176,6 +180,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		GroupMembership:    NewGroupMembershipClient(cfg),
 		Migration:          NewMigrationClient(cfg),
 		MigrationApproval:  NewMigrationApprovalClient(cfg),
+		MigrationBatch:     NewMigrationBatchClient(cfg),
 		MigrationExecution: NewMigrationExecutionClient(cfg),
 		MigrationJob:       NewMigrationJobClient(cfg),
 		PlatformUser:       NewPlatformUserClient(cfg),
@@ -206,6 +211,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		GroupMembership:    NewGroupMembershipClient(cfg),
 		Migration:          NewMigrationClient(cfg),
 		MigrationApproval:  NewMigrationApprovalClient(cfg),
+		MigrationBatch:     NewMigrationBatchClient(cfg),
 		MigrationExecution: NewMigrationExecutionClient(cfg),
 		MigrationJob:       NewMigrationJobClient(cfg),
 		PlatformUser:       NewPlatformUserClient(cfg),
@@ -241,8 +247,8 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.DatabaseConnection, c.DatabaseGrant, c.Group, c.GroupMembership, c.Migration,
-		c.MigrationApproval, c.MigrationExecution, c.MigrationJob, c.PlatformUser,
-		c.SchemaSnapshot, c.Session,
+		c.MigrationApproval, c.MigrationBatch, c.MigrationExecution, c.MigrationJob,
+		c.PlatformUser, c.SchemaSnapshot, c.Session,
 	} {
 		n.Use(hooks...)
 	}
@@ -253,8 +259,8 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.DatabaseConnection, c.DatabaseGrant, c.Group, c.GroupMembership, c.Migration,
-		c.MigrationApproval, c.MigrationExecution, c.MigrationJob, c.PlatformUser,
-		c.SchemaSnapshot, c.Session,
+		c.MigrationApproval, c.MigrationBatch, c.MigrationExecution, c.MigrationJob,
+		c.PlatformUser, c.SchemaSnapshot, c.Session,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -275,6 +281,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Migration.mutate(ctx, m)
 	case *MigrationApprovalMutation:
 		return c.MigrationApproval.mutate(ctx, m)
+	case *MigrationBatchMutation:
+		return c.MigrationBatch.mutate(ctx, m)
 	case *MigrationExecutionMutation:
 		return c.MigrationExecution.mutate(ctx, m)
 	case *MigrationJobMutation:
@@ -1287,6 +1295,22 @@ func (c *MigrationApprovalClient) QueryMigration(ma *MigrationApproval) *Migrati
 	return query
 }
 
+// QueryExecution queries the execution edge of a MigrationApproval.
+func (c *MigrationApprovalClient) QueryExecution(ma *MigrationApproval) *MigrationExecutionQuery {
+	query := (&MigrationExecutionClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := ma.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationapproval.Table, migrationapproval.FieldID, id),
+			sqlgraph.To(migrationexecution.Table, migrationexecution.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, migrationapproval.ExecutionTable, migrationapproval.ExecutionColumn),
+		)
+		fromV = sqlgraph.Neighbors(ma.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
 // QueryGroup queries the group edge of a MigrationApproval.
 func (c *MigrationApprovalClient) QueryGroup(ma *MigrationApproval) *GroupQuery {
 	query := (&GroupClient{config: c.config}).Query()
@@ -1341,6 +1365,155 @@ func (c *MigrationApprovalClient) mutate(ctx context.Context, m *MigrationApprov
 		return (&MigrationApprovalDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown MigrationApproval mutation op: %q", m.Op())
+	}
+}
+
+// MigrationBatchClient is a client for the MigrationBatch schema.
+type MigrationBatchClient struct {
+	config
+}
+
+// NewMigrationBatchClient returns a client for the MigrationBatch from the given config.
+func NewMigrationBatchClient(c config) *MigrationBatchClient {
+	return &MigrationBatchClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `migrationbatch.Hooks(f(g(h())))`.
+func (c *MigrationBatchClient) Use(hooks ...Hook) {
+	c.hooks.MigrationBatch = append(c.hooks.MigrationBatch, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `migrationbatch.Intercept(f(g(h())))`.
+func (c *MigrationBatchClient) Intercept(interceptors ...Interceptor) {
+	c.inters.MigrationBatch = append(c.inters.MigrationBatch, interceptors...)
+}
+
+// Create returns a builder for creating a MigrationBatch entity.
+func (c *MigrationBatchClient) Create() *MigrationBatchCreate {
+	mutation := newMigrationBatchMutation(c.config, OpCreate)
+	return &MigrationBatchCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of MigrationBatch entities.
+func (c *MigrationBatchClient) CreateBulk(builders ...*MigrationBatchCreate) *MigrationBatchCreateBulk {
+	return &MigrationBatchCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *MigrationBatchClient) MapCreateBulk(slice any, setFunc func(*MigrationBatchCreate, int)) *MigrationBatchCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &MigrationBatchCreateBulk{err: fmt.Errorf("calling to MigrationBatchClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*MigrationBatchCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &MigrationBatchCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for MigrationBatch.
+func (c *MigrationBatchClient) Update() *MigrationBatchUpdate {
+	mutation := newMigrationBatchMutation(c.config, OpUpdate)
+	return &MigrationBatchUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *MigrationBatchClient) UpdateOne(mb *MigrationBatch) *MigrationBatchUpdateOne {
+	mutation := newMigrationBatchMutation(c.config, OpUpdateOne, withMigrationBatch(mb))
+	return &MigrationBatchUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *MigrationBatchClient) UpdateOneID(id int) *MigrationBatchUpdateOne {
+	mutation := newMigrationBatchMutation(c.config, OpUpdateOne, withMigrationBatchID(id))
+	return &MigrationBatchUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for MigrationBatch.
+func (c *MigrationBatchClient) Delete() *MigrationBatchDelete {
+	mutation := newMigrationBatchMutation(c.config, OpDelete)
+	return &MigrationBatchDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *MigrationBatchClient) DeleteOne(mb *MigrationBatch) *MigrationBatchDeleteOne {
+	return c.DeleteOneID(mb.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *MigrationBatchClient) DeleteOneID(id int) *MigrationBatchDeleteOne {
+	builder := c.Delete().Where(migrationbatch.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &MigrationBatchDeleteOne{builder}
+}
+
+// Query returns a query builder for MigrationBatch.
+func (c *MigrationBatchClient) Query() *MigrationBatchQuery {
+	return &MigrationBatchQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeMigrationBatch},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a MigrationBatch entity by its id.
+func (c *MigrationBatchClient) Get(ctx context.Context, id int) (*MigrationBatch, error) {
+	return c.Query().Where(migrationbatch.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *MigrationBatchClient) GetX(ctx context.Context, id int) *MigrationBatch {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryExecution queries the execution edge of a MigrationBatch.
+func (c *MigrationBatchClient) QueryExecution(mb *MigrationBatch) *MigrationExecutionQuery {
+	query := (&MigrationExecutionClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := mb.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationbatch.Table, migrationbatch.FieldID, id),
+			sqlgraph.To(migrationexecution.Table, migrationexecution.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, migrationbatch.ExecutionTable, migrationbatch.ExecutionColumn),
+		)
+		fromV = sqlgraph.Neighbors(mb.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *MigrationBatchClient) Hooks() []Hook {
+	return c.hooks.MigrationBatch
+}
+
+// Interceptors returns the client interceptors.
+func (c *MigrationBatchClient) Interceptors() []Interceptor {
+	return c.inters.MigrationBatch
+}
+
+func (c *MigrationBatchClient) mutate(ctx context.Context, m *MigrationBatchMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&MigrationBatchCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&MigrationBatchUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&MigrationBatchUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&MigrationBatchDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown MigrationBatch mutation op: %q", m.Op())
 	}
 }
 
@@ -1525,6 +1698,38 @@ func (c *MigrationExecutionClient) QuerySnapshots(me *MigrationExecution) *Schem
 			sqlgraph.From(migrationexecution.Table, migrationexecution.FieldID, id),
 			sqlgraph.To(schemasnapshot.Table, schemasnapshot.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, migrationexecution.SnapshotsTable, migrationexecution.SnapshotsColumn),
+		)
+		fromV = sqlgraph.Neighbors(me.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryApprovals queries the approvals edge of a MigrationExecution.
+func (c *MigrationExecutionClient) QueryApprovals(me *MigrationExecution) *MigrationApprovalQuery {
+	query := (&MigrationApprovalClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := me.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationexecution.Table, migrationexecution.FieldID, id),
+			sqlgraph.To(migrationapproval.Table, migrationapproval.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, migrationexecution.ApprovalsTable, migrationexecution.ApprovalsColumn),
+		)
+		fromV = sqlgraph.Neighbors(me.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryBatches queries the batches edge of a MigrationExecution.
+func (c *MigrationExecutionClient) QueryBatches(me *MigrationExecution) *MigrationBatchQuery {
+	query := (&MigrationBatchClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := me.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationexecution.Table, migrationexecution.FieldID, id),
+			sqlgraph.To(migrationbatch.Table, migrationbatch.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, migrationexecution.BatchesTable, migrationexecution.BatchesColumn),
 		)
 		fromV = sqlgraph.Neighbors(me.driver.Dialect(), step)
 		return fromV, nil
@@ -2205,12 +2410,12 @@ func (c *SessionClient) mutate(ctx context.Context, m *SessionMutation) (Value, 
 type (
 	hooks struct {
 		DatabaseConnection, DatabaseGrant, Group, GroupMembership, Migration,
-		MigrationApproval, MigrationExecution, MigrationJob, PlatformUser,
-		SchemaSnapshot, Session []ent.Hook
+		MigrationApproval, MigrationBatch, MigrationExecution, MigrationJob,
+		PlatformUser, SchemaSnapshot, Session []ent.Hook
 	}
 	inters struct {
 		DatabaseConnection, DatabaseGrant, Group, GroupMembership, Migration,
-		MigrationApproval, MigrationExecution, MigrationJob, PlatformUser,
-		SchemaSnapshot, Session []ent.Interceptor
+		MigrationApproval, MigrationBatch, MigrationExecution, MigrationJob,
+		PlatformUser, SchemaSnapshot, Session []ent.Interceptor
 	}
 )

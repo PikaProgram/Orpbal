@@ -38,10 +38,16 @@ function StatusBadge({ status }: { status: string }) {
 
 function ExecutionRow({ execution }: { execution: Execution }) {
 	const isBatch = execution.batches_done !== undefined || execution.rows_done !== undefined;
+	const label =
+		execution.kind === "batch_revert" && execution.status === "partial"
+			? "partially reverted"
+			: execution.kind === "batch_revert" && execution.status === "success"
+				? "reverted"
+				: execution.status;
 	return (
 		<li className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
 			<span className="mono font-semibold text-brass-lit">{execution.kind.replace("_", " ")}</span>
-			<span className={`border px-1.5 py-0.5 ${statusClass(execution.status)}`}>{execution.status}</span>
+			<span className={`border px-1.5 py-0.5 ${statusClass(execution.status)}`}>{label}</span>
 			{isBatch && (
 				<span className="mono text-dim">
 					{execution.batches_done ?? 0} batches · {execution.rows_done ?? 0} rows
@@ -239,8 +245,10 @@ function RevertBatchesForm(props: {
 }) {
 	const { migration, csrf, busy, onDone, onError } = props;
 	const [executionId, setExecutionId] = useState("");
-	const [sqlDown, setSqlDown] = useState("");
-	const [batchSize, setBatchSize] = useState("");
+	const [sqlDown, setSqlDown] = useState(migration.sql_down ?? "");
+	const [batchSize, setBatchSize] = useState(
+		migration.batch ? String(migration.batch.batch_size) : "",
+	);
 
 	const partials = migration.executions.filter((e) => e.status === "partial");
 
@@ -269,7 +277,7 @@ function RevertBatchesForm(props: {
 						<select className="field" value={executionId || String(partials[0].id)} onChange={(e) => setExecutionId(e.target.value)}>
 							{partials.map((e) => (
 								<option key={e.id} value={e.id}>
-									#{e.id} — {e.batches_done ?? 0} batches done
+									#{e.id} — {e.kind.replace("_", " ")} — {e.batches_done ?? 0} batches done
 								</option>
 							))}
 						</select>

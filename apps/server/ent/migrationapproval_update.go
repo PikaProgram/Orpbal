@@ -6,6 +6,7 @@ import (
 	"Orpbal/ent/group"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/platformuser"
 	"Orpbal/ent/predicate"
 	"context"
@@ -41,6 +42,20 @@ func (mau *MigrationApprovalUpdate) SetMigrationID(i int) *MigrationApprovalUpda
 func (mau *MigrationApprovalUpdate) SetNillableMigrationID(i *int) *MigrationApprovalUpdate {
 	if i != nil {
 		mau.SetMigrationID(*i)
+	}
+	return mau
+}
+
+// SetExecutionID sets the "execution_id" field.
+func (mau *MigrationApprovalUpdate) SetExecutionID(i int) *MigrationApprovalUpdate {
+	mau.mutation.SetExecutionID(i)
+	return mau
+}
+
+// SetNillableExecutionID sets the "execution_id" field if the given value is not nil.
+func (mau *MigrationApprovalUpdate) SetNillableExecutionID(i *int) *MigrationApprovalUpdate {
+	if i != nil {
+		mau.SetExecutionID(*i)
 	}
 	return mau
 }
@@ -159,6 +174,11 @@ func (mau *MigrationApprovalUpdate) SetMigration(m *Migration) *MigrationApprova
 	return mau.SetMigrationID(m.ID)
 }
 
+// SetExecution sets the "execution" edge to the MigrationExecution entity.
+func (mau *MigrationApprovalUpdate) SetExecution(m *MigrationExecution) *MigrationApprovalUpdate {
+	return mau.SetExecutionID(m.ID)
+}
+
 // SetGroup sets the "group" edge to the Group entity.
 func (mau *MigrationApprovalUpdate) SetGroup(g *Group) *MigrationApprovalUpdate {
 	return mau.SetGroupID(g.ID)
@@ -177,6 +197,12 @@ func (mau *MigrationApprovalUpdate) Mutation() *MigrationApprovalMutation {
 // ClearMigration clears the "migration" edge to the Migration entity.
 func (mau *MigrationApprovalUpdate) ClearMigration() *MigrationApprovalUpdate {
 	mau.mutation.ClearMigration()
+	return mau
+}
+
+// ClearExecution clears the "execution" edge to the MigrationExecution entity.
+func (mau *MigrationApprovalUpdate) ClearExecution() *MigrationApprovalUpdate {
+	mau.mutation.ClearExecution()
 	return mau
 }
 
@@ -226,6 +252,11 @@ func (mau *MigrationApprovalUpdate) check() error {
 			return &ValidationError{Name: "migration_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.migration_id": %w`, err)}
 		}
 	}
+	if v, ok := mau.mutation.ExecutionID(); ok {
+		if err := migrationapproval.ExecutionIDValidator(v); err != nil {
+			return &ValidationError{Name: "execution_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.execution_id": %w`, err)}
+		}
+	}
 	if v, ok := mau.mutation.GroupID(); ok {
 		if err := migrationapproval.GroupIDValidator(v); err != nil {
 			return &ValidationError{Name: "group_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.group_id": %w`, err)}
@@ -243,6 +274,9 @@ func (mau *MigrationApprovalUpdate) check() error {
 	}
 	if mau.mutation.MigrationCleared() && len(mau.mutation.MigrationIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "MigrationApproval.migration"`)
+	}
+	if mau.mutation.ExecutionCleared() && len(mau.mutation.ExecutionIDs()) > 0 {
+		return errors.New(`ent: clearing a required unique edge "MigrationApproval.execution"`)
 	}
 	if mau.mutation.GroupCleared() && len(mau.mutation.GroupIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "MigrationApproval.group"`)
@@ -311,6 +345,35 @@ func (mau *MigrationApprovalUpdate) sqlSave(ctx context.Context) (n int, err err
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(migration.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if mau.mutation.ExecutionCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   migrationapproval.ExecutionTable,
+			Columns: []string{migrationapproval.ExecutionColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationexecution.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := mau.mutation.ExecutionIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   migrationapproval.ExecutionTable,
+			Columns: []string{migrationapproval.ExecutionColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationexecution.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
@@ -406,6 +469,20 @@ func (mauo *MigrationApprovalUpdateOne) SetMigrationID(i int) *MigrationApproval
 func (mauo *MigrationApprovalUpdateOne) SetNillableMigrationID(i *int) *MigrationApprovalUpdateOne {
 	if i != nil {
 		mauo.SetMigrationID(*i)
+	}
+	return mauo
+}
+
+// SetExecutionID sets the "execution_id" field.
+func (mauo *MigrationApprovalUpdateOne) SetExecutionID(i int) *MigrationApprovalUpdateOne {
+	mauo.mutation.SetExecutionID(i)
+	return mauo
+}
+
+// SetNillableExecutionID sets the "execution_id" field if the given value is not nil.
+func (mauo *MigrationApprovalUpdateOne) SetNillableExecutionID(i *int) *MigrationApprovalUpdateOne {
+	if i != nil {
+		mauo.SetExecutionID(*i)
 	}
 	return mauo
 }
@@ -524,6 +601,11 @@ func (mauo *MigrationApprovalUpdateOne) SetMigration(m *Migration) *MigrationApp
 	return mauo.SetMigrationID(m.ID)
 }
 
+// SetExecution sets the "execution" edge to the MigrationExecution entity.
+func (mauo *MigrationApprovalUpdateOne) SetExecution(m *MigrationExecution) *MigrationApprovalUpdateOne {
+	return mauo.SetExecutionID(m.ID)
+}
+
 // SetGroup sets the "group" edge to the Group entity.
 func (mauo *MigrationApprovalUpdateOne) SetGroup(g *Group) *MigrationApprovalUpdateOne {
 	return mauo.SetGroupID(g.ID)
@@ -542,6 +624,12 @@ func (mauo *MigrationApprovalUpdateOne) Mutation() *MigrationApprovalMutation {
 // ClearMigration clears the "migration" edge to the Migration entity.
 func (mauo *MigrationApprovalUpdateOne) ClearMigration() *MigrationApprovalUpdateOne {
 	mauo.mutation.ClearMigration()
+	return mauo
+}
+
+// ClearExecution clears the "execution" edge to the MigrationExecution entity.
+func (mauo *MigrationApprovalUpdateOne) ClearExecution() *MigrationApprovalUpdateOne {
+	mauo.mutation.ClearExecution()
 	return mauo
 }
 
@@ -604,6 +692,11 @@ func (mauo *MigrationApprovalUpdateOne) check() error {
 			return &ValidationError{Name: "migration_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.migration_id": %w`, err)}
 		}
 	}
+	if v, ok := mauo.mutation.ExecutionID(); ok {
+		if err := migrationapproval.ExecutionIDValidator(v); err != nil {
+			return &ValidationError{Name: "execution_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.execution_id": %w`, err)}
+		}
+	}
 	if v, ok := mauo.mutation.GroupID(); ok {
 		if err := migrationapproval.GroupIDValidator(v); err != nil {
 			return &ValidationError{Name: "group_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.group_id": %w`, err)}
@@ -621,6 +714,9 @@ func (mauo *MigrationApprovalUpdateOne) check() error {
 	}
 	if mauo.mutation.MigrationCleared() && len(mauo.mutation.MigrationIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "MigrationApproval.migration"`)
+	}
+	if mauo.mutation.ExecutionCleared() && len(mauo.mutation.ExecutionIDs()) > 0 {
+		return errors.New(`ent: clearing a required unique edge "MigrationApproval.execution"`)
 	}
 	if mauo.mutation.GroupCleared() && len(mauo.mutation.GroupIDs()) > 0 {
 		return errors.New(`ent: clearing a required unique edge "MigrationApproval.group"`)
@@ -706,6 +802,35 @@ func (mauo *MigrationApprovalUpdateOne) sqlSave(ctx context.Context) (_node *Mig
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(migration.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if mauo.mutation.ExecutionCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   migrationapproval.ExecutionTable,
+			Columns: []string{migrationapproval.ExecutionColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationexecution.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := mauo.mutation.ExecutionIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   migrationapproval.ExecutionTable,
+			Columns: []string{migrationapproval.ExecutionColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationexecution.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

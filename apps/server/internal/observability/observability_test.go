@@ -42,18 +42,18 @@ func TestLogWriterPassThroughWithoutEndpoint(t *testing.T) {
 	}
 }
 
-func TestJSONLogsFollowsLogLevelAndEndpoint(t *testing.T) {
-	t.Setenv("LOG_LEVEL", "debug")
+func TestJSONLogsDefaultsToStructuredAndConsoleIsOptIn(t *testing.T) {
+	t.Setenv("LOG_FORMAT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
-	if JSONLogs() {
-		t.Fatal("expected console logs without production level or OTLP endpoint")
-	}
-	t.Setenv("LOG_LEVEL", "production")
 	if !JSONLogs() {
-		t.Fatal("expected JSON logs in production")
+		t.Fatal("structured JSON logs must be the default")
 	}
-	t.Setenv("LOG_LEVEL", "debug")
+	t.Setenv("LOG_FORMAT", "console")
+	if JSONLogs() {
+		t.Fatal("LOG_FORMAT=console must opt into the human-readable writer")
+	}
+	t.Setenv("LOG_FORMAT", "")
 	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "http://collector:4318")
 	if !JSONLogs() {
 		t.Fatal("expected JSON logs with OTLP logs endpoint")

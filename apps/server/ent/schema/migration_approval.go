@@ -19,6 +19,9 @@ func (MigrationApproval) Fields() []ent.Field {
 		field.Int("migration_id").
 			Positive().
 			Comment("FK to migration; the migration under review"),
+		field.Int("execution_id").
+			Positive().
+			Comment("FK to migration_execution; one review cycle's execution"),
 		field.Int("group_id").
 			Positive().
 			Comment("FK to group; the group whose approval this is"),
@@ -53,6 +56,12 @@ func (MigrationApproval) Edges() []ent.Edge {
 			Unique().
 			Required(),
 		edge.
+			From("execution", MigrationExecution.Type).
+			Field("execution_id").
+			Ref("approvals").
+			Unique().
+			Required(),
+		edge.
 			From("group", Group.Type).
 			Field("group_id").
 			Ref("approvals").
@@ -67,9 +76,11 @@ func (MigrationApproval) Edges() []ent.Edge {
 	}
 }
 
-// Indexes ensures one approval row per group per migration.
+// Indexes ensures one approval row per group per review cycle. Keeping every
+// cycle (instead of resetting rows) preserves the approval audit trail.
 func (MigrationApproval) Indexes() []ent.Index {
 	return []ent.Index{
-		index.Fields("migration_id", "group_id").Unique(),
+		index.Fields("execution_id", "group_id").Unique(),
+		index.Fields("migration_id", "created_at"),
 	}
 }

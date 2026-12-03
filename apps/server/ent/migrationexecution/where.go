@@ -825,6 +825,52 @@ func HasSnapshotsWith(preds ...predicate.SchemaSnapshot) predicate.MigrationExec
 	})
 }
 
+// HasApprovals applies the HasEdge predicate on the "approvals" edge.
+func HasApprovals() predicate.MigrationExecution {
+	return predicate.MigrationExecution(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, ApprovalsTable, ApprovalsColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasApprovalsWith applies the HasEdge predicate on the "approvals" edge with a given conditions (other predicates).
+func HasApprovalsWith(preds ...predicate.MigrationApproval) predicate.MigrationExecution {
+	return predicate.MigrationExecution(func(s *sql.Selector) {
+		step := newApprovalsStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
+// HasBatches applies the HasEdge predicate on the "batches" edge.
+func HasBatches() predicate.MigrationExecution {
+	return predicate.MigrationExecution(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, BatchesTable, BatchesColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasBatchesWith applies the HasEdge predicate on the "batches" edge with a given conditions (other predicates).
+func HasBatchesWith(preds ...predicate.MigrationBatch) predicate.MigrationExecution {
+	return predicate.MigrationExecution(func(s *sql.Selector) {
+		step := newBatchesStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
 // And groups predicates with the AND operator between them.
 func And(predicates ...predicate.MigrationExecution) predicate.MigrationExecution {
 	return predicate.MigrationExecution(sql.AndPredicates(predicates...))

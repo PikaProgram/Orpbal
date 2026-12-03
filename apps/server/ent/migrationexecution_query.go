@@ -4,6 +4,8 @@ package ent
 
 import (
 	"Orpbal/ent/migration"
+	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/platformuser"
@@ -32,6 +34,8 @@ type MigrationExecutionQuery struct {
 	withReverted  *MigrationExecutionQuery
 	withJobs      *MigrationJobQuery
 	withSnapshots *SchemaSnapshotQuery
+	withApprovals *MigrationApprovalQuery
+	withBatches   *MigrationBatchQuery
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -171,6 +175,50 @@ func (meq *MigrationExecutionQuery) QuerySnapshots() *SchemaSnapshotQuery {
 			sqlgraph.From(migrationexecution.Table, migrationexecution.FieldID, selector),
 			sqlgraph.To(schemasnapshot.Table, schemasnapshot.FieldID),
 			sqlgraph.Edge(sqlgraph.O2M, false, migrationexecution.SnapshotsTable, migrationexecution.SnapshotsColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(meq.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryApprovals chains the current query on the "approvals" edge.
+func (meq *MigrationExecutionQuery) QueryApprovals() *MigrationApprovalQuery {
+	query := (&MigrationApprovalClient{config: meq.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := meq.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := meq.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationexecution.Table, migrationexecution.FieldID, selector),
+			sqlgraph.To(migrationapproval.Table, migrationapproval.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, migrationexecution.ApprovalsTable, migrationexecution.ApprovalsColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(meq.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryBatches chains the current query on the "batches" edge.
+func (meq *MigrationExecutionQuery) QueryBatches() *MigrationBatchQuery {
+	query := (&MigrationBatchClient{config: meq.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := meq.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := meq.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationexecution.Table, migrationexecution.FieldID, selector),
+			sqlgraph.To(migrationbatch.Table, migrationbatch.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, migrationexecution.BatchesTable, migrationexecution.BatchesColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(meq.driver.Dialect(), step)
 		return fromU, nil
@@ -375,6 +423,8 @@ func (meq *MigrationExecutionQuery) Clone() *MigrationExecutionQuery {
 		withReverted:  meq.withReverted.Clone(),
 		withJobs:      meq.withJobs.Clone(),
 		withSnapshots: meq.withSnapshots.Clone(),
+		withApprovals: meq.withApprovals.Clone(),
+		withBatches:   meq.withBatches.Clone(),
 		// clone intermediate query.
 		sql:  meq.sql.Clone(),
 		path: meq.path,
@@ -433,6 +483,28 @@ func (meq *MigrationExecutionQuery) WithSnapshots(opts ...func(*SchemaSnapshotQu
 		opt(query)
 	}
 	meq.withSnapshots = query
+	return meq
+}
+
+// WithApprovals tells the query-builder to eager-load the nodes that are connected to
+// the "approvals" edge. The optional arguments are used to configure the query builder of the edge.
+func (meq *MigrationExecutionQuery) WithApprovals(opts ...func(*MigrationApprovalQuery)) *MigrationExecutionQuery {
+	query := (&MigrationApprovalClient{config: meq.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	meq.withApprovals = query
+	return meq
+}
+
+// WithBatches tells the query-builder to eager-load the nodes that are connected to
+// the "batches" edge. The optional arguments are used to configure the query builder of the edge.
+func (meq *MigrationExecutionQuery) WithBatches(opts ...func(*MigrationBatchQuery)) *MigrationExecutionQuery {
+	query := (&MigrationBatchClient{config: meq.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	meq.withBatches = query
 	return meq
 }
 
@@ -514,12 +586,14 @@ func (meq *MigrationExecutionQuery) sqlAll(ctx context.Context, hooks ...queryHo
 	var (
 		nodes       = []*MigrationExecution{}
 		_spec       = meq.querySpec()
-		loadedTypes = [5]bool{
+		loadedTypes = [7]bool{
 			meq.withMigration != nil,
 			meq.withActor != nil,
 			meq.withReverted != nil,
 			meq.withJobs != nil,
 			meq.withSnapshots != nil,
+			meq.withApprovals != nil,
+			meq.withBatches != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -569,6 +643,20 @@ func (meq *MigrationExecutionQuery) sqlAll(ctx context.Context, hooks ...queryHo
 		if err := meq.loadSnapshots(ctx, query, nodes,
 			func(n *MigrationExecution) { n.Edges.Snapshots = []*SchemaSnapshot{} },
 			func(n *MigrationExecution, e *SchemaSnapshot) { n.Edges.Snapshots = append(n.Edges.Snapshots, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := meq.withApprovals; query != nil {
+		if err := meq.loadApprovals(ctx, query, nodes,
+			func(n *MigrationExecution) { n.Edges.Approvals = []*MigrationApproval{} },
+			func(n *MigrationExecution, e *MigrationApproval) { n.Edges.Approvals = append(n.Edges.Approvals, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := meq.withBatches; query != nil {
+		if err := meq.loadBatches(ctx, query, nodes,
+			func(n *MigrationExecution) { n.Edges.Batches = []*MigrationBatch{} },
+			func(n *MigrationExecution, e *MigrationBatch) { n.Edges.Batches = append(n.Edges.Batches, e) }); err != nil {
 			return nil, err
 		}
 	}
@@ -723,6 +811,66 @@ func (meq *MigrationExecutionQuery) loadSnapshots(ctx context.Context, query *Sc
 		node, ok := nodeids[*fk]
 		if !ok {
 			return fmt.Errorf(`unexpected referenced foreign-key "execution_id" returned %v for node %v`, *fk, n.ID)
+		}
+		assign(node, n)
+	}
+	return nil
+}
+func (meq *MigrationExecutionQuery) loadApprovals(ctx context.Context, query *MigrationApprovalQuery, nodes []*MigrationExecution, init func(*MigrationExecution), assign func(*MigrationExecution, *MigrationApproval)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[int]*MigrationExecution)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+		if init != nil {
+			init(nodes[i])
+		}
+	}
+	if len(query.ctx.Fields) > 0 {
+		query.ctx.AppendFieldOnce(migrationapproval.FieldExecutionID)
+	}
+	query.Where(predicate.MigrationApproval(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(migrationexecution.ApprovalsColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.ExecutionID
+		node, ok := nodeids[fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "execution_id" returned %v for node %v`, fk, n.ID)
+		}
+		assign(node, n)
+	}
+	return nil
+}
+func (meq *MigrationExecutionQuery) loadBatches(ctx context.Context, query *MigrationBatchQuery, nodes []*MigrationExecution, init func(*MigrationExecution), assign func(*MigrationExecution, *MigrationBatch)) error {
+	fks := make([]driver.Value, 0, len(nodes))
+	nodeids := make(map[int]*MigrationExecution)
+	for i := range nodes {
+		fks = append(fks, nodes[i].ID)
+		nodeids[nodes[i].ID] = nodes[i]
+		if init != nil {
+			init(nodes[i])
+		}
+	}
+	if len(query.ctx.Fields) > 0 {
+		query.ctx.AppendFieldOnce(migrationbatch.FieldExecutionID)
+	}
+	query.Where(predicate.MigrationBatch(func(s *sql.Selector) {
+		s.Where(sql.InValues(s.C(migrationexecution.BatchesColumn), fks...))
+	}))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		fk := n.ExecutionID
+		node, ok := nodeids[fk]
+		if !ok {
+			return fmt.Errorf(`unexpected referenced foreign-key "execution_id" returned %v for node %v`, fk, n.ID)
 		}
 		assign(node, n)
 	}

@@ -9,6 +9,7 @@ import (
 	"Orpbal/ent/groupmembership"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/platformuser"
@@ -126,18 +127,40 @@ func init() {
 	migrationapprovalDescMigrationID := migrationapprovalFields[0].Descriptor()
 	// migrationapproval.MigrationIDValidator is a validator for the "migration_id" field. It is called by the builders before save.
 	migrationapproval.MigrationIDValidator = migrationapprovalDescMigrationID.Validators[0].(func(int) error)
+	// migrationapprovalDescExecutionID is the schema descriptor for execution_id field.
+	migrationapprovalDescExecutionID := migrationapprovalFields[1].Descriptor()
+	// migrationapproval.ExecutionIDValidator is a validator for the "execution_id" field. It is called by the builders before save.
+	migrationapproval.ExecutionIDValidator = migrationapprovalDescExecutionID.Validators[0].(func(int) error)
 	// migrationapprovalDescGroupID is the schema descriptor for group_id field.
-	migrationapprovalDescGroupID := migrationapprovalFields[1].Descriptor()
+	migrationapprovalDescGroupID := migrationapprovalFields[2].Descriptor()
 	// migrationapproval.GroupIDValidator is a validator for the "group_id" field. It is called by the builders before save.
 	migrationapproval.GroupIDValidator = migrationapprovalDescGroupID.Validators[0].(func(int) error)
 	// migrationapprovalDescLeaderID is the schema descriptor for leader_id field.
-	migrationapprovalDescLeaderID := migrationapprovalFields[2].Descriptor()
+	migrationapprovalDescLeaderID := migrationapprovalFields[3].Descriptor()
 	// migrationapproval.LeaderIDValidator is a validator for the "leader_id" field. It is called by the builders before save.
 	migrationapproval.LeaderIDValidator = migrationapprovalDescLeaderID.Validators[0].(func(int) error)
 	// migrationapprovalDescCreatedAt is the schema descriptor for created_at field.
-	migrationapprovalDescCreatedAt := migrationapprovalFields[6].Descriptor()
+	migrationapprovalDescCreatedAt := migrationapprovalFields[7].Descriptor()
 	// migrationapproval.DefaultCreatedAt holds the default value on creation for the created_at field.
 	migrationapproval.DefaultCreatedAt = migrationapprovalDescCreatedAt.Default.(func() time.Time)
+	migrationbatchFields := schema.MigrationBatch{}.Fields()
+	_ = migrationbatchFields
+	// migrationbatchDescExecutionID is the schema descriptor for execution_id field.
+	migrationbatchDescExecutionID := migrationbatchFields[0].Descriptor()
+	// migrationbatch.ExecutionIDValidator is a validator for the "execution_id" field. It is called by the builders before save.
+	migrationbatch.ExecutionIDValidator = migrationbatchDescExecutionID.Validators[0].(func(int) error)
+	// migrationbatchDescBatchIndex is the schema descriptor for batch_index field.
+	migrationbatchDescBatchIndex := migrationbatchFields[1].Descriptor()
+	// migrationbatch.BatchIndexValidator is a validator for the "batch_index" field. It is called by the builders before save.
+	migrationbatch.BatchIndexValidator = migrationbatchDescBatchIndex.Validators[0].(func(int) error)
+	// migrationbatchDescRowsAffected is the schema descriptor for rows_affected field.
+	migrationbatchDescRowsAffected := migrationbatchFields[4].Descriptor()
+	// migrationbatch.DefaultRowsAffected holds the default value on creation for the rows_affected field.
+	migrationbatch.DefaultRowsAffected = migrationbatchDescRowsAffected.Default.(int64)
+	// migrationbatchDescCreatedAt is the schema descriptor for created_at field.
+	migrationbatchDescCreatedAt := migrationbatchFields[5].Descriptor()
+	// migrationbatch.DefaultCreatedAt holds the default value on creation for the created_at field.
+	migrationbatch.DefaultCreatedAt = migrationbatchDescCreatedAt.Default.(func() time.Time)
 	migrationexecutionFields := schema.MigrationExecution{}.Fields()
 	_ = migrationexecutionFields
 	// migrationexecutionDescMigrationID is the schema descriptor for migration_id field.
@@ -179,15 +202,15 @@ func init() {
 	// migrationjob.DefaultAttempts holds the default value on creation for the attempts field.
 	migrationjob.DefaultAttempts = migrationjobDescAttempts.Default.(int)
 	// migrationjobDescBatchesDone is the schema descriptor for batches_done field.
-	migrationjobDescBatchesDone := migrationjobFields[11].Descriptor()
+	migrationjobDescBatchesDone := migrationjobFields[12].Descriptor()
 	// migrationjob.DefaultBatchesDone holds the default value on creation for the batches_done field.
 	migrationjob.DefaultBatchesDone = migrationjobDescBatchesDone.Default.(int)
 	// migrationjobDescRowsDone is the schema descriptor for rows_done field.
-	migrationjobDescRowsDone := migrationjobFields[12].Descriptor()
+	migrationjobDescRowsDone := migrationjobFields[13].Descriptor()
 	// migrationjob.DefaultRowsDone holds the default value on creation for the rows_done field.
 	migrationjob.DefaultRowsDone = migrationjobDescRowsDone.Default.(int64)
 	// migrationjobDescCreatedAt is the schema descriptor for created_at field.
-	migrationjobDescCreatedAt := migrationjobFields[13].Descriptor()
+	migrationjobDescCreatedAt := migrationjobFields[14].Descriptor()
 	// migrationjob.DefaultCreatedAt holds the default value on creation for the created_at field.
 	migrationjob.DefaultCreatedAt = migrationjobDescCreatedAt.Default.(func() time.Time)
 	platformuserFields := schema.PlatformUser{}.Fields()

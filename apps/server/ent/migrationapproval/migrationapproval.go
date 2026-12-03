@@ -17,6 +17,8 @@ const (
 	FieldID = "id"
 	// FieldMigrationID holds the string denoting the migration_id field in the database.
 	FieldMigrationID = "migration_id"
+	// FieldExecutionID holds the string denoting the execution_id field in the database.
+	FieldExecutionID = "execution_id"
 	// FieldGroupID holds the string denoting the group_id field in the database.
 	FieldGroupID = "group_id"
 	// FieldLeaderID holds the string denoting the leader_id field in the database.
@@ -33,6 +35,8 @@ const (
 	FieldDecidedAt = "decided_at"
 	// EdgeMigration holds the string denoting the migration edge name in mutations.
 	EdgeMigration = "migration"
+	// EdgeExecution holds the string denoting the execution edge name in mutations.
+	EdgeExecution = "execution"
 	// EdgeGroup holds the string denoting the group edge name in mutations.
 	EdgeGroup = "group"
 	// EdgeLeader holds the string denoting the leader edge name in mutations.
@@ -46,6 +50,13 @@ const (
 	MigrationInverseTable = "migrations"
 	// MigrationColumn is the table column denoting the migration relation/edge.
 	MigrationColumn = "migration_id"
+	// ExecutionTable is the table that holds the execution relation/edge.
+	ExecutionTable = "migration_approvals"
+	// ExecutionInverseTable is the table name for the MigrationExecution entity.
+	// It exists in this package in order to avoid circular dependency with the "migrationexecution" package.
+	ExecutionInverseTable = "migration_executions"
+	// ExecutionColumn is the table column denoting the execution relation/edge.
+	ExecutionColumn = "execution_id"
 	// GroupTable is the table that holds the group relation/edge.
 	GroupTable = "migration_approvals"
 	// GroupInverseTable is the table name for the Group entity.
@@ -66,6 +77,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldMigrationID,
+	FieldExecutionID,
 	FieldGroupID,
 	FieldLeaderID,
 	FieldStatus,
@@ -88,6 +100,8 @@ func ValidColumn(column string) bool {
 var (
 	// MigrationIDValidator is a validator for the "migration_id" field. It is called by the builders before save.
 	MigrationIDValidator func(int) error
+	// ExecutionIDValidator is a validator for the "execution_id" field. It is called by the builders before save.
+	ExecutionIDValidator func(int) error
 	// GroupIDValidator is a validator for the "group_id" field. It is called by the builders before save.
 	GroupIDValidator func(int) error
 	// LeaderIDValidator is a validator for the "leader_id" field. It is called by the builders before save.
@@ -136,6 +150,11 @@ func ByMigrationID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldMigrationID, opts...).ToFunc()
 }
 
+// ByExecutionID orders the results by the execution_id field.
+func ByExecutionID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldExecutionID, opts...).ToFunc()
+}
+
 // ByGroupID orders the results by the group_id field.
 func ByGroupID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldGroupID, opts...).ToFunc()
@@ -178,6 +197,13 @@ func ByMigrationField(field string, opts ...sql.OrderTermOption) OrderOption {
 	}
 }
 
+// ByExecutionField orders the results by execution field.
+func ByExecutionField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newExecutionStep(), sql.OrderByField(field, opts...))
+	}
+}
+
 // ByGroupField orders the results by group field.
 func ByGroupField(field string, opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -196,6 +222,13 @@ func newMigrationStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(MigrationInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.M2O, true, MigrationTable, MigrationColumn),
+	)
+}
+func newExecutionStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(ExecutionInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, true, ExecutionTable, ExecutionColumn),
 	)
 }
 func newGroupStep() *sqlgraph.Step {

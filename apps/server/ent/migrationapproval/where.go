@@ -60,6 +60,11 @@ func MigrationID(v int) predicate.MigrationApproval {
 	return predicate.MigrationApproval(sql.FieldEQ(FieldMigrationID, v))
 }
 
+// ExecutionID applies equality check predicate on the "execution_id" field. It's identical to ExecutionIDEQ.
+func ExecutionID(v int) predicate.MigrationApproval {
+	return predicate.MigrationApproval(sql.FieldEQ(FieldExecutionID, v))
+}
+
 // GroupID applies equality check predicate on the "group_id" field. It's identical to GroupIDEQ.
 func GroupID(v int) predicate.MigrationApproval {
 	return predicate.MigrationApproval(sql.FieldEQ(FieldGroupID, v))
@@ -108,6 +113,26 @@ func MigrationIDIn(vs ...int) predicate.MigrationApproval {
 // MigrationIDNotIn applies the NotIn predicate on the "migration_id" field.
 func MigrationIDNotIn(vs ...int) predicate.MigrationApproval {
 	return predicate.MigrationApproval(sql.FieldNotIn(FieldMigrationID, vs...))
+}
+
+// ExecutionIDEQ applies the EQ predicate on the "execution_id" field.
+func ExecutionIDEQ(v int) predicate.MigrationApproval {
+	return predicate.MigrationApproval(sql.FieldEQ(FieldExecutionID, v))
+}
+
+// ExecutionIDNEQ applies the NEQ predicate on the "execution_id" field.
+func ExecutionIDNEQ(v int) predicate.MigrationApproval {
+	return predicate.MigrationApproval(sql.FieldNEQ(FieldExecutionID, v))
+}
+
+// ExecutionIDIn applies the In predicate on the "execution_id" field.
+func ExecutionIDIn(vs ...int) predicate.MigrationApproval {
+	return predicate.MigrationApproval(sql.FieldIn(FieldExecutionID, vs...))
+}
+
+// ExecutionIDNotIn applies the NotIn predicate on the "execution_id" field.
+func ExecutionIDNotIn(vs ...int) predicate.MigrationApproval {
+	return predicate.MigrationApproval(sql.FieldNotIn(FieldExecutionID, vs...))
 }
 
 // GroupIDEQ applies the EQ predicate on the "group_id" field.
@@ -400,6 +425,29 @@ func HasMigration() predicate.MigrationApproval {
 func HasMigrationWith(preds ...predicate.Migration) predicate.MigrationApproval {
 	return predicate.MigrationApproval(func(s *sql.Selector) {
 		step := newMigrationStep()
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
+// HasExecution applies the HasEdge predicate on the "execution" edge.
+func HasExecution() predicate.MigrationApproval {
+	return predicate.MigrationApproval(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, ExecutionTable, ExecutionColumn),
+		)
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasExecutionWith applies the HasEdge predicate on the "execution" edge with a given conditions (other predicates).
+func HasExecutionWith(preds ...predicate.MigrationExecution) predicate.MigrationApproval {
+	return predicate.MigrationApproval(func(s *sql.Selector) {
+		step := newExecutionStep()
 		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
 			for _, p := range preds {
 				p(s)

@@ -6,6 +6,7 @@ import (
 	"Orpbal/ent/group"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/platformuser"
 	"Orpbal/ent/predicate"
 	"context"
@@ -26,6 +27,7 @@ type MigrationApprovalQuery struct {
 	inters        []Interceptor
 	predicates    []predicate.MigrationApproval
 	withMigration *MigrationQuery
+	withExecution *MigrationExecutionQuery
 	withGroup     *GroupQuery
 	withLeader    *PlatformUserQuery
 	// intermediate query (i.e. traversal path).
@@ -79,6 +81,28 @@ func (maq *MigrationApprovalQuery) QueryMigration() *MigrationQuery {
 			sqlgraph.From(migrationapproval.Table, migrationapproval.FieldID, selector),
 			sqlgraph.To(migration.Table, migration.FieldID),
 			sqlgraph.Edge(sqlgraph.M2O, true, migrationapproval.MigrationTable, migrationapproval.MigrationColumn),
+		)
+		fromU = sqlgraph.SetNeighbors(maq.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryExecution chains the current query on the "execution" edge.
+func (maq *MigrationApprovalQuery) QueryExecution() *MigrationExecutionQuery {
+	query := (&MigrationExecutionClient{config: maq.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := maq.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := maq.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(migrationapproval.Table, migrationapproval.FieldID, selector),
+			sqlgraph.To(migrationexecution.Table, migrationexecution.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, migrationapproval.ExecutionTable, migrationapproval.ExecutionColumn),
 		)
 		fromU = sqlgraph.SetNeighbors(maq.driver.Dialect(), step)
 		return fromU, nil
@@ -323,6 +347,7 @@ func (maq *MigrationApprovalQuery) Clone() *MigrationApprovalQuery {
 		inters:        append([]Interceptor{}, maq.inters...),
 		predicates:    append([]predicate.MigrationApproval{}, maq.predicates...),
 		withMigration: maq.withMigration.Clone(),
+		withExecution: maq.withExecution.Clone(),
 		withGroup:     maq.withGroup.Clone(),
 		withLeader:    maq.withLeader.Clone(),
 		// clone intermediate query.
@@ -339,6 +364,17 @@ func (maq *MigrationApprovalQuery) WithMigration(opts ...func(*MigrationQuery)) 
 		opt(query)
 	}
 	maq.withMigration = query
+	return maq
+}
+
+// WithExecution tells the query-builder to eager-load the nodes that are connected to
+// the "execution" edge. The optional arguments are used to configure the query builder of the edge.
+func (maq *MigrationApprovalQuery) WithExecution(opts ...func(*MigrationExecutionQuery)) *MigrationApprovalQuery {
+	query := (&MigrationExecutionClient{config: maq.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	maq.withExecution = query
 	return maq
 }
 
@@ -442,8 +478,9 @@ func (maq *MigrationApprovalQuery) sqlAll(ctx context.Context, hooks ...queryHoo
 	var (
 		nodes       = []*MigrationApproval{}
 		_spec       = maq.querySpec()
-		loadedTypes = [3]bool{
+		loadedTypes = [4]bool{
 			maq.withMigration != nil,
+			maq.withExecution != nil,
 			maq.withGroup != nil,
 			maq.withLeader != nil,
 		}
@@ -469,6 +506,12 @@ func (maq *MigrationApprovalQuery) sqlAll(ctx context.Context, hooks ...queryHoo
 	if query := maq.withMigration; query != nil {
 		if err := maq.loadMigration(ctx, query, nodes, nil,
 			func(n *MigrationApproval, e *Migration) { n.Edges.Migration = e }); err != nil {
+			return nil, err
+		}
+	}
+	if query := maq.withExecution; query != nil {
+		if err := maq.loadExecution(ctx, query, nodes, nil,
+			func(n *MigrationApproval, e *MigrationExecution) { n.Edges.Execution = e }); err != nil {
 			return nil, err
 		}
 	}
@@ -509,6 +552,35 @@ func (maq *MigrationApprovalQuery) loadMigration(ctx context.Context, query *Mig
 		nodes, ok := nodeids[n.ID]
 		if !ok {
 			return fmt.Errorf(`unexpected foreign-key "migration_id" returned %v`, n.ID)
+		}
+		for i := range nodes {
+			assign(nodes[i], n)
+		}
+	}
+	return nil
+}
+func (maq *MigrationApprovalQuery) loadExecution(ctx context.Context, query *MigrationExecutionQuery, nodes []*MigrationApproval, init func(*MigrationApproval), assign func(*MigrationApproval, *MigrationExecution)) error {
+	ids := make([]int, 0, len(nodes))
+	nodeids := make(map[int][]*MigrationApproval)
+	for i := range nodes {
+		fk := nodes[i].ExecutionID
+		if _, ok := nodeids[fk]; !ok {
+			ids = append(ids, fk)
+		}
+		nodeids[fk] = append(nodeids[fk], nodes[i])
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	query.Where(migrationexecution.IDIn(ids...))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		nodes, ok := nodeids[n.ID]
+		if !ok {
+			return fmt.Errorf(`unexpected foreign-key "execution_id" returned %v`, n.ID)
 		}
 		for i := range nodes {
 			assign(nodes[i], n)
@@ -602,6 +674,9 @@ func (maq *MigrationApprovalQuery) querySpec() *sqlgraph.QuerySpec {
 		}
 		if maq.withMigration != nil {
 			_spec.Node.AddColumnOnce(migrationapproval.FieldMigrationID)
+		}
+		if maq.withExecution != nil {
+			_spec.Node.AddColumnOnce(migrationapproval.FieldExecutionID)
 		}
 		if maq.withGroup != nil {
 			_spec.Node.AddColumnOnce(migrationapproval.FieldGroupID)

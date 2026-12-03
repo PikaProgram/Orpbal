@@ -23,6 +23,8 @@ const (
 	FieldStatus = "status"
 	// FieldAttempts holds the string denoting the attempts field in the database.
 	FieldAttempts = "attempts"
+	// FieldNextAttemptAt holds the string denoting the next_attempt_at field in the database.
+	FieldNextAttemptAt = "next_attempt_at"
 	// FieldTraceparent holds the string denoting the traceparent field in the database.
 	FieldTraceparent = "traceparent"
 	// FieldLockedBy holds the string denoting the locked_by field in the database.
@@ -67,6 +69,7 @@ var Columns = []string{
 	FieldConnectionID,
 	FieldStatus,
 	FieldAttempts,
+	FieldNextAttemptAt,
 	FieldTraceparent,
 	FieldLockedBy,
 	FieldLockedAt,
@@ -163,6 +166,11 @@ func ByStatus(opts ...sql.OrderTermOption) OrderOption {
 // ByAttempts orders the results by the attempts field.
 func ByAttempts(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAttempts, opts...).ToFunc()
+}
+
+// ByNextAttemptAt orders the results by the next_attempt_at field.
+func ByNextAttemptAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldNextAttemptAt, opts...).ToFunc()
 }
 
 // ByTraceparent orders the results by the traceparent field.

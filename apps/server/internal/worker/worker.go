@@ -16,6 +16,7 @@ import (
 
 	"Orpbal/ent"
 	"Orpbal/ent/migration"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/schemasnapshot"
@@ -37,6 +38,24 @@ const claimGrace = 30 * time.Second
 // identifier is the shape a batch cursor column must match before it is
 // interpolated into the probe SQL (same rule as internal/target dialects).
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+
+// sqlStateRe pulls a five-character SQLSTATE (e.g. 40P01) out of a driver
+// error string for structured logs.
+var sqlStateRe = regexp.MustCompile(`\b([0-9]{2}[0-9A-Z]{3})\b`)
+
+func sqlState(err error) string {
+	if err == nil {
+		return ""
+	}
+	return sqlStateRe.FindString(err.Error())
+}
+
+// hasBatchScope reports whether a compensation template is range-scoped. An
+// unscoped down statement cannot be applied per batch in reverse order, so
+// the request is rejected and a repair migration must be authored instead.
+func hasBatchScope(template string) bool {
+	return strings.Contains(template, "{{last_id}}") || strings.Contains(template, "{{upper_id}}")
+}
 
 // Runner executes one claimed job at a time. Sequential by design: one job
 // per worker process; parallelism comes from running more worker processes.
@@ -87,6 +106,7 @@ func (r *Runner) run(ctx context.Context, workerID string, job *queue.ClaimedJob
 		Int("job_id", job.ID).
 		Int("execution_id", job.ExecutionID).
 		Int("connection_id", job.ConnectionID).
+		Int("database_id", job.ConnectionID).
 		Int("attempt", job.Attempts).
 		Str("worker_id", workerID).
 		Logger()
@@ -108,6 +128,31 @@ func (r *Runner) run(ctx context.Context, workerID string, job *queue.ClaimedJob
 	if mig == nil {
 		log.Error().Str("status", "failed").Msg("execution has no migration edge")
 		_, _ = r.queue.FinishFailed(context.Background(), job.ID, workerID, "execution has no migration edge")
+		return
+	}
+	log = log.With().
+		Int("actor_id", exec.ActorID).
+		Str("migration_id", fmt.Sprint(mig.ID)).
+		Str("migration_version", fmt.Sprint(mig.Version)).
+		Str("kind", string(exec.Kind)).
+		Logger()
+
+	// Evidence check before re-running SQL: a reclaimed lease may have
+	// completed the execution but crashed before finishing the job row. If
+	// the execution already carries a terminal committed evidence state, do
+	// not execute again — just mirror it onto the job.
+	switch exec.Status {
+	case migrationexecution.StatusSuccess:
+		log.Info().Str("status", "success").Str("event", "evidence_committed").
+			Msg("execution already committed; finishing reclaimed job")
+		if err := r.queue.FinishSuccess(ctx, job.ID, workerID); err != nil {
+			log.Error().Err(err).Str("event", "finish_error").Msg("finish success from evidence failed")
+		}
+		return
+	case migrationexecution.StatusPartial, migrationexecution.StatusCancelled:
+		log.Info().Str("status", string(exec.Status)).Str("event", "evidence_stopped").
+			Msg("execution already stopped; finishing reclaimed job")
+		_ = r.finishJobStatus(ctx, job.ID, workerID, string(exec.Status))
 		return
 	}
 
@@ -133,11 +178,11 @@ func (r *Runner) run(ctx context.Context, workerID string, job *queue.ClaimedJob
 
 	switch status {
 	case migrationexecution.StatusSuccess:
-		log.Info().Str("migration_id", fmt.Sprint(mig.ID)).Str("status", "success").Str("kind", string(kind)).Msg("job finished")
+		log.Info().Str("status", "success").Msg("job finished")
 	case migrationexecution.StatusPartial, migrationexecution.StatusCancelled:
-		log.Info().Str("migration_id", fmt.Sprint(mig.ID)).Str("status", string(status)).Str("kind", string(kind)).Msg("job stopped")
+		log.Info().Str("status", string(status)).Msg("job stopped")
 	default:
-		log.Error().Str("migration_id", fmt.Sprint(mig.ID)).Str("status", string(status)).Str("kind", string(kind)).Msg("job failed")
+		log.Error().Str("status", string(status)).Msg("job failed")
 	}
 }
 
@@ -189,14 +234,9 @@ func (r *Runner) execute(ctx context.Context, log zerolog.Logger, workerID strin
 		// per spec); never request-supplied SQL.
 		return r.runNonBatch(ctx, log, workerID, job, exec, mig, t, mig.SQLDown)
 	case migrationexecution.KindBatchRevert:
-		// Compensation SQL rides on the batch_revert execution itself
-		// (request-supplied at revert-approval time, stored in
-		// sql_down_executed); fall back to the original sql_down when absent.
-		template := exec.SQLDownExecuted
-		if strings.TrimSpace(template) == "" {
-			template = mig.SQLDown
-		}
-		return r.runBatch(ctx, log, workerID, job, exec, mig, t, template)
+		// Compensation runs the approved down template over the stored
+		// committed ranges in reverse order; never the forward template.
+		return r.runBatchRevert(ctx, log, workerID, job, exec, mig, t)
 	default:
 		r.failExecution(ctx, job, workerID, exec, "unsupported execution kind "+string(exec.Kind))
 		return exec.Kind, migrationexecution.StatusFailed
@@ -215,7 +255,6 @@ func (r *Runner) runNonBatch(ctx context.Context, log zerolog.Logger, workerID s
 		return exec.Kind, migrationexecution.StatusFailed
 	}
 	log.Info().Str("event", "exec_start").Str("status", "running").
-		Str("migration_id", fmt.Sprint(mig.ID)).Str("kind", string(exec.Kind)).
 		Str("sql", truncate(statement)).Msg("executing statement")
 
 	if err := r.captureSnapshot(ctx, t, exec.ID, mig.ID, schemasnapshot.PhaseBefore); err != nil {
@@ -224,12 +263,22 @@ func (r *Runner) runNonBatch(ctx context.Context, log zerolog.Logger, workerID s
 	}
 
 	start := time.Now()
-	if _, err := t.ExecuteArgs(ctx, statement, nil); err != nil {
-		log.Error().Err(err).Str("event", "exec_error").Str("sql", truncate(statement)).Msg("statement failed")
-		r.failExecution(ctx, job, workerID, exec, err.Error())
+	affected, execErr := t.ExecuteArgs(ctx, statement, nil)
+	if execErr != nil {
+		log.Error().Err(execErr).Str("event", "exec_rollback").Str("status", "failed").
+			Str("sql", truncate(statement)).Str("sqlstate", sqlState(execErr)).
+			Int64("duration_ms", time.Since(start).Milliseconds()).
+			Msg("statement failed; transaction rolled back")
+		r.failExecution(ctx, job, workerID, exec, execErr.Error())
 		return exec.Kind, migrationexecution.StatusFailed
 	}
-	log.Info().Str("event", "exec_commit").Int64("duration_ms", time.Since(start).Milliseconds()).Msg("statement committed")
+	commitEvent := "exec_commit"
+	if exec.Kind == migrationexecution.KindRollback {
+		commitEvent = "rollback_commit"
+	}
+	log.Info().Str("event", commitEvent).Str("status", "success").
+		Int64("rows", affected).
+		Int64("duration_ms", time.Since(start).Milliseconds()).Msg("statement committed")
 
 	// Rollback: the migration leaves the active state; verify the link first.
 	if exec.Kind == migrationexecution.KindRollback && exec.RevertedExecutionID == nil {
@@ -277,7 +326,6 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 		return exec.Kind, migrationexecution.StatusFailed
 	}
 	log.Info().Str("event", "exec_start").Str("status", "running").
-		Str("migration_id", fmt.Sprint(mig.ID)).Str("kind", string(exec.Kind)).
 		Str("sql", truncate(template)).Msg("starting batch migration")
 
 	if err := r.captureSnapshot(ctx, t, exec.ID, mig.ID, schemasnapshot.PhaseBefore); err != nil {
@@ -355,10 +403,22 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 			return exec.Kind, migrationexecution.StatusFailed
 		}
 
+		batchNo := batchesDone + 1
+		log.Info().Str("event", "batch_start").Str("status", "running").
+			Int("batch", batchNo).Int64("lower", last).Int64("upper", upper).
+			Str("sql", truncate(statement)).Msg("executing batch")
 		batchStart := time.Now()
 		affected, err := t.ExecuteArgs(ctx, statement, nil)
 		if err != nil {
-			log.Error().Err(err).Str("event", "batch_error").Str("sql", truncate(statement)).Msg("batch failed")
+			log.Error().Err(err).Str("event", "batch_rollback").Str("status", "failed").
+				Int("batch", batchNo).Int64("lower", last).Int64("upper", upper).
+				Str("sqlstate", sqlState(err)).Int64("duration_ms", time.Since(batchStart).Milliseconds()).
+				Msg("batch failed; only this batch transaction rolled back")
+			// Earlier batches stay committed: report partial so the run can
+			// be resumed from the checkpoint or compensated in reverse.
+			if batchesDone > 0 {
+				return r.stopBatchWithError(ctx, log, workerID, job, exec, mig, err.Error(), batchesDone, rowsDone)
+			}
 			r.failExecution(ctx, job, workerID, exec, err.Error())
 			return exec.Kind, migrationexecution.StatusFailed
 		}
@@ -366,9 +426,17 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 		rowsDone += affected
 		batchElapsed := time.Since(batchStart)
 		observability.BatchCommitted(string(exec.Kind), affected, batchElapsed)
+		// Store the committed row scope for reverse-order compensation.
+		if err := r.recordBatch(ctx, exec.ID, batchNo, last, upper, affected); err != nil {
+			log.Error().Err(err).Str("event", "batch_scope_error").Msg("could not store committed batch scope")
+			return exec.Kind, migrationexecution.StatusRunning
+		}
 		log.Info().
 			Str("event", "batch_commit").
+			Str("status", "success").
 			Int("batch", batchesDone).
+			Int64("lower", last).
+			Int64("upper", upper).
 			Int64("rows", affected).
 			Int64("duration_ms", batchElapsed.Milliseconds()).
 			Msg("batch committed")
@@ -406,6 +474,172 @@ func (r *Runner) runBatch(ctx context.Context, log zerolog.Logger, workerID stri
 	}
 	log.Info().Int("batches", batchesDone).Int64("rows", rowsDone).Msg("batch migration finished")
 	return exec.Kind, migrationexecution.StatusSuccess
+}
+
+// runBatchRevert compensates the committed ranges of a partial batch run in
+// reverse order using the approved down template. Each batch is its own
+// target transaction; progress is recorded on the platform DB (job
+// checkpoint + migration_batches) so a partial compensation can resume.
+func (r *Runner) runBatchRevert(ctx context.Context, log zerolog.Logger, workerID string, job *queue.ClaimedJob, exec *ent.MigrationExecution, mig *ent.Migration, t *target.Target) (migrationexecution.Kind, migrationexecution.Status) {
+	template := exec.SQLDownExecuted
+	if strings.TrimSpace(template) == "" {
+		template = mig.SQLDown
+	}
+	if strings.TrimSpace(template) == "" || !hasBatchScope(template) {
+		r.failExecution(ctx, job, workerID, exec, "batch compensation requires an approved range-scoped down template; create a repair migration")
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+	if exec.RevertedExecutionID == nil {
+		r.failExecution(ctx, job, workerID, exec, "batch_revert execution missing reverted_execution_id")
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+	originalID := *exec.RevertedExecutionID
+
+	batches, err := r.client.MigrationBatch.Query().
+		Where(migrationbatch.ExecutionID(originalID)).
+		Order(ent.Desc(migrationbatch.FieldBatchIndex)).
+		All(ctx)
+	if err != nil {
+		r.failExecution(ctx, job, workerID, exec, "load committed batch scope: "+err.Error())
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+	if len(batches) == 0 {
+		r.failExecution(ctx, job, workerID, exec, "original execution has no committed batch scope to compensate")
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+
+	// Every prior (and current) revert attempt for this original execution
+	// contributes already-compensated batch indexes.
+	revertExecs, err := r.client.MigrationExecution.Query().
+		Where(
+			migrationexecution.KindEQ(migrationexecution.KindBatchRevert),
+			migrationexecution.RevertedExecutionID(originalID),
+		).
+		IDs(ctx)
+	if err != nil {
+		r.failExecution(ctx, job, workerID, exec, "load prior revert attempts: "+err.Error())
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+	reverted := map[int]bool{}
+	if len(revertExecs) > 0 {
+		rows, err := r.client.MigrationBatch.Query().
+			Where(migrationbatch.ExecutionIDIn(revertExecs...)).
+			All(ctx)
+		if err != nil {
+			r.failExecution(ctx, job, workerID, exec, "load reverted batch scope: "+err.Error())
+			return exec.Kind, migrationexecution.StatusFailed
+		}
+		for _, row := range rows {
+			reverted[row.BatchIndex] = true
+		}
+	}
+
+	if err := exec.Update().
+		SetSQLExecuted(template).
+		SetStatus(migrationexecution.StatusRunning).
+		Exec(ctx); err != nil {
+		r.failExecution(ctx, job, workerID, exec, "mark running: "+err.Error())
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+	log.Info().Str("event", "batch_revert_start").Str("status", "running").
+		Int("reverted_execution_id", originalID).
+		Int("batches", len(batches)).
+		Str("sql", truncate(template)).Msg("starting reverse-order batch compensation")
+
+	minID := int64(1)
+	if mig.MinID != nil {
+		minID = *mig.MinID
+	}
+	maxID := minID
+	if mig.MaxID != nil {
+		maxID = *mig.MaxID
+	}
+	batchSize := int64(mig.BatchSize)
+	render := func(l, u int64) string {
+		r := strings.NewReplacer(
+			"{{last_id}}", strconv.FormatInt(l, 10),
+			"{{upper_id}}", strconv.FormatInt(u, 10),
+			"{{batch_size}}", strconv.FormatInt(batchSize, 10),
+			"{{min_id}}", strconv.FormatInt(minID, 10),
+			"{{max_id}}", strconv.FormatInt(maxID, 10),
+		)
+		return r.Replace(template)
+	}
+
+	done := 0
+	var rowsDone int64
+	for _, batch := range batches {
+		if reverted[batch.BatchIndex] {
+			continue
+		}
+		statement := render(batch.LowerBound, batch.UpperBound)
+		log.Info().Str("event", "batch_revert_start").Str("status", "running").
+			Int("batch", batch.BatchIndex).
+			Int64("lower", batch.LowerBound).Int64("upper", batch.UpperBound).
+			Str("sql", truncate(statement)).Msg("compensating committed batch")
+		start := time.Now()
+		affected, err := t.ExecuteArgs(ctx, statement, nil)
+		if err != nil {
+			log.Error().Err(err).Str("event", "batch_revert_rollback").Str("status", "failed").
+				Int("batch", batch.BatchIndex).Str("sqlstate", sqlState(err)).
+				Int64("duration_ms", time.Since(start).Milliseconds()).
+				Msg("compensation batch failed; only this transaction rolled back")
+			if done > 0 {
+				return r.stopBatchWithError(ctx, log, workerID, job, exec, mig, err.Error(), done, rowsDone)
+			}
+			r.failExecution(ctx, job, workerID, exec, err.Error())
+			return exec.Kind, migrationexecution.StatusFailed
+		}
+		done++
+		rowsDone += affected
+		if err := r.recordBatch(ctx, exec.ID, batch.BatchIndex, batch.LowerBound, batch.UpperBound, affected); err != nil {
+			log.Error().Err(err).Str("event", "batch_scope_error").Msg("could not store reverted batch scope")
+			return exec.Kind, migrationexecution.StatusRunning
+		}
+		if err := r.queue.Checkpoint(ctx, job.ID, workerID, batch.UpperBound, done, rowsDone); err != nil {
+			log.Error().Err(err).Str("event", "checkpoint_error").Msg("checkpoint failed; aborting, job will be reclaimed")
+			return exec.Kind, migrationexecution.StatusRunning
+		}
+		_ = exec.Update().SetBatchCursor(batch.UpperBound).SetBatchesDone(done).SetRowsDone(rowsDone).Exec(ctx)
+		log.Info().Str("event", "batch_revert_commit").Str("status", "success").
+			Int("batch", batch.BatchIndex).Int64("rows", affected).
+			Int64("duration_ms", time.Since(start).Milliseconds()).Msg("batch compensated")
+	}
+
+	finish := time.Now()
+	if err := exec.Update().
+		SetStatus(migrationexecution.StatusSuccess).
+		SetNillableFinishedAt(&finish).
+		SetBatchesDone(done).
+		SetRowsDone(rowsDone).
+		Exec(ctx); err != nil {
+		r.failExecution(ctx, job, workerID, exec, "mark success: "+err.Error())
+		return exec.Kind, migrationexecution.StatusFailed
+	}
+	_ = r.client.Migration.Update().Where(migration.ID(mig.ID)).SetStatus(migration.StatusCancelled).Exec(ctx)
+	if err := r.queue.FinishSuccess(ctx, job.ID, workerID); err != nil {
+		log.Error().Err(err).Str("event", "finish_error").Msg("job finish failed; execution stays success")
+	}
+	log.Info().Str("event", "batch_revert_finished").Str("status", "success").
+		Int("batches", done).Int64("rows", rowsDone).Msg("batch compensation finished")
+	return exec.Kind, migrationexecution.StatusSuccess
+}
+
+// stopBatchWithError records a partial batch run that stopped because a
+// batch failed after earlier batches had committed.
+func (r *Runner) stopBatchWithError(ctx context.Context, log zerolog.Logger, workerID string, job *queue.ClaimedJob, exec *ent.MigrationExecution, mig *ent.Migration, msg string, batchesDone int, rowsDone int64) (migrationexecution.Kind, migrationexecution.Status) {
+	if err := exec.Update().
+		SetStatus(migrationexecution.StatusPartial).
+		SetError(msg).
+		SetNillableFinishedAt(now()).
+		SetBatchesDone(batchesDone).
+		SetRowsDone(rowsDone).
+		Exec(ctx); err != nil {
+		log.Error().Err(err).Str("event", "stop_error").Msg("partial update failed")
+	}
+	_ = r.client.Migration.Update().Where(migration.ID(mig.ID)).SetStatus(migration.StatusPartial).Exec(ctx)
+	_ = r.finishJobStatus(ctx, job.ID, workerID, "partial")
+	return exec.Kind, migrationexecution.StatusPartial
 }
 
 // stopBatch lands the terminal "stopped" state (cancelled or partial) on
@@ -495,6 +729,35 @@ func toInt64(v any) int64 {
 	}
 }
 
+// recordBatch stores a committed (or compensated) row range. The worker holds
+// the per-connection advisory lock, so a read-then-insert is race-free; a
+// duplicate index is treated as already recorded (idempotent reclaim).
+func (r *Runner) recordBatch(ctx context.Context, executionID, index int, lower, upper, rows int64) error {
+	exists, err := r.client.MigrationBatch.Query().
+		Where(
+			migrationbatch.ExecutionID(executionID),
+			migrationbatch.BatchIndex(index),
+		).
+		Exist(ctx)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err = r.client.MigrationBatch.Create().
+		SetExecutionID(executionID).
+		SetBatchIndex(index).
+		SetLowerBound(lower).
+		SetUpperBound(upper).
+		SetRowsAffected(rows).
+		Save(ctx)
+	if ent.IsConstraintError(err) {
+		return nil
+	}
+	return err
+}
+
 // captureSnapshot introspects the target and stores the JSON blob as one
 // phase of the execution's snapshot pair (worker-local copy of the handler
 // pattern; the worker must not import internal/handler).
@@ -517,8 +780,9 @@ func (r *Runner) captureSnapshot(ctx context.Context, t *target.Target, executio
 
 // truncate caps logged SQL so huge templates never flood the logs.
 func truncate(s string) string {
-	if len(s) > 200 {
-		return s[:200] + "..."
+	const max = 2000
+	if len(s) > max {
+		return s[:max] + "..."
 	}
 	return s
 }

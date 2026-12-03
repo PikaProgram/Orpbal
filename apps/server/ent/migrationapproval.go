@@ -6,6 +6,7 @@ import (
 	"Orpbal/ent/group"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/platformuser"
 	"fmt"
 	"strings"
@@ -22,6 +23,8 @@ type MigrationApproval struct {
 	ID int `json:"id,omitempty"`
 	// FK to migration; the migration under review
 	MigrationID int `json:"migration_id,omitempty"`
+	// FK to migration_execution; one review cycle's execution
+	ExecutionID int `json:"execution_id,omitempty"`
 	// FK to group; the group whose approval this is
 	GroupID int `json:"group_id,omitempty"`
 	// FK to platform_user; leader expected to decide at submit time
@@ -46,13 +49,15 @@ type MigrationApproval struct {
 type MigrationApprovalEdges struct {
 	// Migration holds the value of the migration edge.
 	Migration *Migration `json:"migration,omitempty"`
+	// Execution holds the value of the execution edge.
+	Execution *MigrationExecution `json:"execution,omitempty"`
 	// Group holds the value of the group edge.
 	Group *Group `json:"group,omitempty"`
 	// Leader holds the value of the leader edge.
 	Leader *PlatformUser `json:"leader,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [3]bool
+	loadedTypes [4]bool
 }
 
 // MigrationOrErr returns the Migration value or an error if the edge
@@ -66,12 +71,23 @@ func (e MigrationApprovalEdges) MigrationOrErr() (*Migration, error) {
 	return nil, &NotLoadedError{edge: "migration"}
 }
 
+// ExecutionOrErr returns the Execution value or an error if the edge
+// was not loaded in eager-loading, or loaded but was not found.
+func (e MigrationApprovalEdges) ExecutionOrErr() (*MigrationExecution, error) {
+	if e.Execution != nil {
+		return e.Execution, nil
+	} else if e.loadedTypes[1] {
+		return nil, &NotFoundError{label: migrationexecution.Label}
+	}
+	return nil, &NotLoadedError{edge: "execution"}
+}
+
 // GroupOrErr returns the Group value or an error if the edge
 // was not loaded in eager-loading, or loaded but was not found.
 func (e MigrationApprovalEdges) GroupOrErr() (*Group, error) {
 	if e.Group != nil {
 		return e.Group, nil
-	} else if e.loadedTypes[1] {
+	} else if e.loadedTypes[2] {
 		return nil, &NotFoundError{label: group.Label}
 	}
 	return nil, &NotLoadedError{edge: "group"}
@@ -82,7 +98,7 @@ func (e MigrationApprovalEdges) GroupOrErr() (*Group, error) {
 func (e MigrationApprovalEdges) LeaderOrErr() (*PlatformUser, error) {
 	if e.Leader != nil {
 		return e.Leader, nil
-	} else if e.loadedTypes[2] {
+	} else if e.loadedTypes[3] {
 		return nil, &NotFoundError{label: platformuser.Label}
 	}
 	return nil, &NotLoadedError{edge: "leader"}
@@ -93,7 +109,7 @@ func (*MigrationApproval) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case migrationapproval.FieldID, migrationapproval.FieldMigrationID, migrationapproval.FieldGroupID, migrationapproval.FieldLeaderID, migrationapproval.FieldDecidedByID:
+		case migrationapproval.FieldID, migrationapproval.FieldMigrationID, migrationapproval.FieldExecutionID, migrationapproval.FieldGroupID, migrationapproval.FieldLeaderID, migrationapproval.FieldDecidedByID:
 			values[i] = new(sql.NullInt64)
 		case migrationapproval.FieldStatus, migrationapproval.FieldComment:
 			values[i] = new(sql.NullString)
@@ -125,6 +141,12 @@ func (ma *MigrationApproval) assignValues(columns []string, values []any) error 
 				return fmt.Errorf("unexpected type %T for field migration_id", values[i])
 			} else if value.Valid {
 				ma.MigrationID = int(value.Int64)
+			}
+		case migrationapproval.FieldExecutionID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field execution_id", values[i])
+			} else if value.Valid {
+				ma.ExecutionID = int(value.Int64)
 			}
 		case migrationapproval.FieldGroupID:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
@@ -188,6 +210,11 @@ func (ma *MigrationApproval) QueryMigration() *MigrationQuery {
 	return NewMigrationApprovalClient(ma.config).QueryMigration(ma)
 }
 
+// QueryExecution queries the "execution" edge of the MigrationApproval entity.
+func (ma *MigrationApproval) QueryExecution() *MigrationExecutionQuery {
+	return NewMigrationApprovalClient(ma.config).QueryExecution(ma)
+}
+
 // QueryGroup queries the "group" edge of the MigrationApproval entity.
 func (ma *MigrationApproval) QueryGroup() *GroupQuery {
 	return NewMigrationApprovalClient(ma.config).QueryGroup(ma)
@@ -223,6 +250,9 @@ func (ma *MigrationApproval) String() string {
 	builder.WriteString(fmt.Sprintf("id=%v, ", ma.ID))
 	builder.WriteString("migration_id=")
 	builder.WriteString(fmt.Sprintf("%v", ma.MigrationID))
+	builder.WriteString(", ")
+	builder.WriteString("execution_id=")
+	builder.WriteString(fmt.Sprintf("%v", ma.ExecutionID))
 	builder.WriteString(", ")
 	builder.WriteString("group_id=")
 	builder.WriteString(fmt.Sprintf("%v", ma.GroupID))

@@ -24,6 +24,9 @@ type Migration func(*sql.Selector)
 // MigrationApproval is the predicate function for migrationapproval builders.
 type MigrationApproval func(*sql.Selector)
 
+// MigrationBatch is the predicate function for migrationbatch builders.
+type MigrationBatch func(*sql.Selector)
+
 // MigrationExecution is the predicate function for migrationexecution builders.
 type MigrationExecution func(*sql.Selector)
 

@@ -9,6 +9,7 @@ import (
 	"Orpbal/ent/groupmembership"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/platformuser"
@@ -40,6 +41,7 @@ const (
 	TypeGroupMembership    = "GroupMembership"
 	TypeMigration          = "Migration"
 	TypeMigrationApproval  = "MigrationApproval"
+	TypeMigrationBatch     = "MigrationBatch"
 	TypeMigrationExecution = "MigrationExecution"
 	TypeMigrationJob       = "MigrationJob"
 	TypePlatformUser       = "PlatformUser"
@@ -4734,6 +4736,8 @@ type MigrationApprovalMutation struct {
 	clearedFields    map[string]struct{}
 	migration        *int
 	clearedmigration bool
+	execution        *int
+	clearedexecution bool
 	group            *int
 	clearedgroup     bool
 	leader           *int
@@ -4875,6 +4879,42 @@ func (m *MigrationApprovalMutation) OldMigrationID(ctx context.Context) (v int, 
 // ResetMigrationID resets all changes to the "migration_id" field.
 func (m *MigrationApprovalMutation) ResetMigrationID() {
 	m.migration = nil
+}
+
+// SetExecutionID sets the "execution_id" field.
+func (m *MigrationApprovalMutation) SetExecutionID(i int) {
+	m.execution = &i
+}
+
+// ExecutionID returns the value of the "execution_id" field in the mutation.
+func (m *MigrationApprovalMutation) ExecutionID() (r int, exists bool) {
+	v := m.execution
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutionID returns the old "execution_id" field's value of the MigrationApproval entity.
+// If the MigrationApproval object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationApprovalMutation) OldExecutionID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutionID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutionID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutionID: %w", err)
+	}
+	return oldValue.ExecutionID, nil
+}
+
+// ResetExecutionID resets all changes to the "execution_id" field.
+func (m *MigrationApprovalMutation) ResetExecutionID() {
+	m.execution = nil
 }
 
 // SetGroupID sets the "group_id" field.
@@ -5216,6 +5256,33 @@ func (m *MigrationApprovalMutation) ResetMigration() {
 	m.clearedmigration = false
 }
 
+// ClearExecution clears the "execution" edge to the MigrationExecution entity.
+func (m *MigrationApprovalMutation) ClearExecution() {
+	m.clearedexecution = true
+	m.clearedFields[migrationapproval.FieldExecutionID] = struct{}{}
+}
+
+// ExecutionCleared reports if the "execution" edge to the MigrationExecution entity was cleared.
+func (m *MigrationApprovalMutation) ExecutionCleared() bool {
+	return m.clearedexecution
+}
+
+// ExecutionIDs returns the "execution" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ExecutionID instead. It exists only for internal usage by the builders.
+func (m *MigrationApprovalMutation) ExecutionIDs() (ids []int) {
+	if id := m.execution; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetExecution resets all changes to the "execution" edge.
+func (m *MigrationApprovalMutation) ResetExecution() {
+	m.execution = nil
+	m.clearedexecution = false
+}
+
 // ClearGroup clears the "group" edge to the Group entity.
 func (m *MigrationApprovalMutation) ClearGroup() {
 	m.clearedgroup = true
@@ -5304,9 +5371,12 @@ func (m *MigrationApprovalMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *MigrationApprovalMutation) Fields() []string {
-	fields := make([]string, 0, 8)
+	fields := make([]string, 0, 9)
 	if m.migration != nil {
 		fields = append(fields, migrationapproval.FieldMigrationID)
+	}
+	if m.execution != nil {
+		fields = append(fields, migrationapproval.FieldExecutionID)
 	}
 	if m.group != nil {
 		fields = append(fields, migrationapproval.FieldGroupID)
@@ -5339,6 +5409,8 @@ func (m *MigrationApprovalMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case migrationapproval.FieldMigrationID:
 		return m.MigrationID()
+	case migrationapproval.FieldExecutionID:
+		return m.ExecutionID()
 	case migrationapproval.FieldGroupID:
 		return m.GroupID()
 	case migrationapproval.FieldLeaderID:
@@ -5364,6 +5436,8 @@ func (m *MigrationApprovalMutation) OldField(ctx context.Context, name string) (
 	switch name {
 	case migrationapproval.FieldMigrationID:
 		return m.OldMigrationID(ctx)
+	case migrationapproval.FieldExecutionID:
+		return m.OldExecutionID(ctx)
 	case migrationapproval.FieldGroupID:
 		return m.OldGroupID(ctx)
 	case migrationapproval.FieldLeaderID:
@@ -5393,6 +5467,13 @@ func (m *MigrationApprovalMutation) SetField(name string, value ent.Value) error
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetMigrationID(v)
+		return nil
+	case migrationapproval.FieldExecutionID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutionID(v)
 		return nil
 	case migrationapproval.FieldGroupID:
 		v, ok := value.(int)
@@ -5531,6 +5612,9 @@ func (m *MigrationApprovalMutation) ResetField(name string) error {
 	case migrationapproval.FieldMigrationID:
 		m.ResetMigrationID()
 		return nil
+	case migrationapproval.FieldExecutionID:
+		m.ResetExecutionID()
+		return nil
 	case migrationapproval.FieldGroupID:
 		m.ResetGroupID()
 		return nil
@@ -5558,9 +5642,12 @@ func (m *MigrationApprovalMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *MigrationApprovalMutation) AddedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
 	if m.migration != nil {
 		edges = append(edges, migrationapproval.EdgeMigration)
+	}
+	if m.execution != nil {
+		edges = append(edges, migrationapproval.EdgeExecution)
 	}
 	if m.group != nil {
 		edges = append(edges, migrationapproval.EdgeGroup)
@@ -5579,6 +5666,10 @@ func (m *MigrationApprovalMutation) AddedIDs(name string) []ent.Value {
 		if id := m.migration; id != nil {
 			return []ent.Value{*id}
 		}
+	case migrationapproval.EdgeExecution:
+		if id := m.execution; id != nil {
+			return []ent.Value{*id}
+		}
 	case migrationapproval.EdgeGroup:
 		if id := m.group; id != nil {
 			return []ent.Value{*id}
@@ -5593,7 +5684,7 @@ func (m *MigrationApprovalMutation) AddedIDs(name string) []ent.Value {
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *MigrationApprovalMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
 	return edges
 }
 
@@ -5605,9 +5696,12 @@ func (m *MigrationApprovalMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *MigrationApprovalMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 3)
+	edges := make([]string, 0, 4)
 	if m.clearedmigration {
 		edges = append(edges, migrationapproval.EdgeMigration)
+	}
+	if m.clearedexecution {
+		edges = append(edges, migrationapproval.EdgeExecution)
 	}
 	if m.clearedgroup {
 		edges = append(edges, migrationapproval.EdgeGroup)
@@ -5624,6 +5718,8 @@ func (m *MigrationApprovalMutation) EdgeCleared(name string) bool {
 	switch name {
 	case migrationapproval.EdgeMigration:
 		return m.clearedmigration
+	case migrationapproval.EdgeExecution:
+		return m.clearedexecution
 	case migrationapproval.EdgeGroup:
 		return m.clearedgroup
 	case migrationapproval.EdgeLeader:
@@ -5638,6 +5734,9 @@ func (m *MigrationApprovalMutation) ClearEdge(name string) error {
 	switch name {
 	case migrationapproval.EdgeMigration:
 		m.ClearMigration()
+		return nil
+	case migrationapproval.EdgeExecution:
+		m.ClearExecution()
 		return nil
 	case migrationapproval.EdgeGroup:
 		m.ClearGroup()
@@ -5656,6 +5755,9 @@ func (m *MigrationApprovalMutation) ResetEdge(name string) error {
 	case migrationapproval.EdgeMigration:
 		m.ResetMigration()
 		return nil
+	case migrationapproval.EdgeExecution:
+		m.ResetExecution()
+		return nil
 	case migrationapproval.EdgeGroup:
 		m.ResetGroup()
 		return nil
@@ -5664,6 +5766,791 @@ func (m *MigrationApprovalMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown MigrationApproval edge %s", name)
+}
+
+// MigrationBatchMutation represents an operation that mutates the MigrationBatch nodes in the graph.
+type MigrationBatchMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int
+	batch_index      *int
+	addbatch_index   *int
+	lower_bound      *int64
+	addlower_bound   *int64
+	upper_bound      *int64
+	addupper_bound   *int64
+	rows_affected    *int64
+	addrows_affected *int64
+	created_at       *time.Time
+	clearedFields    map[string]struct{}
+	execution        *int
+	clearedexecution bool
+	done             bool
+	oldValue         func(context.Context) (*MigrationBatch, error)
+	predicates       []predicate.MigrationBatch
+}
+
+var _ ent.Mutation = (*MigrationBatchMutation)(nil)
+
+// migrationbatchOption allows management of the mutation configuration using functional options.
+type migrationbatchOption func(*MigrationBatchMutation)
+
+// newMigrationBatchMutation creates new mutation for the MigrationBatch entity.
+func newMigrationBatchMutation(c config, op Op, opts ...migrationbatchOption) *MigrationBatchMutation {
+	m := &MigrationBatchMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeMigrationBatch,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withMigrationBatchID sets the ID field of the mutation.
+func withMigrationBatchID(id int) migrationbatchOption {
+	return func(m *MigrationBatchMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *MigrationBatch
+		)
+		m.oldValue = func(ctx context.Context) (*MigrationBatch, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().MigrationBatch.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withMigrationBatch sets the old MigrationBatch of the mutation.
+func withMigrationBatch(node *MigrationBatch) migrationbatchOption {
+	return func(m *MigrationBatchMutation) {
+		m.oldValue = func(context.Context) (*MigrationBatch, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m MigrationBatchMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m MigrationBatchMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *MigrationBatchMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *MigrationBatchMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().MigrationBatch.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetExecutionID sets the "execution_id" field.
+func (m *MigrationBatchMutation) SetExecutionID(i int) {
+	m.execution = &i
+}
+
+// ExecutionID returns the value of the "execution_id" field in the mutation.
+func (m *MigrationBatchMutation) ExecutionID() (r int, exists bool) {
+	v := m.execution
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExecutionID returns the old "execution_id" field's value of the MigrationBatch entity.
+// If the MigrationBatch object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationBatchMutation) OldExecutionID(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExecutionID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExecutionID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExecutionID: %w", err)
+	}
+	return oldValue.ExecutionID, nil
+}
+
+// ResetExecutionID resets all changes to the "execution_id" field.
+func (m *MigrationBatchMutation) ResetExecutionID() {
+	m.execution = nil
+}
+
+// SetBatchIndex sets the "batch_index" field.
+func (m *MigrationBatchMutation) SetBatchIndex(i int) {
+	m.batch_index = &i
+	m.addbatch_index = nil
+}
+
+// BatchIndex returns the value of the "batch_index" field in the mutation.
+func (m *MigrationBatchMutation) BatchIndex() (r int, exists bool) {
+	v := m.batch_index
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBatchIndex returns the old "batch_index" field's value of the MigrationBatch entity.
+// If the MigrationBatch object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationBatchMutation) OldBatchIndex(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBatchIndex is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBatchIndex requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBatchIndex: %w", err)
+	}
+	return oldValue.BatchIndex, nil
+}
+
+// AddBatchIndex adds i to the "batch_index" field.
+func (m *MigrationBatchMutation) AddBatchIndex(i int) {
+	if m.addbatch_index != nil {
+		*m.addbatch_index += i
+	} else {
+		m.addbatch_index = &i
+	}
+}
+
+// AddedBatchIndex returns the value that was added to the "batch_index" field in this mutation.
+func (m *MigrationBatchMutation) AddedBatchIndex() (r int, exists bool) {
+	v := m.addbatch_index
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetBatchIndex resets all changes to the "batch_index" field.
+func (m *MigrationBatchMutation) ResetBatchIndex() {
+	m.batch_index = nil
+	m.addbatch_index = nil
+}
+
+// SetLowerBound sets the "lower_bound" field.
+func (m *MigrationBatchMutation) SetLowerBound(i int64) {
+	m.lower_bound = &i
+	m.addlower_bound = nil
+}
+
+// LowerBound returns the value of the "lower_bound" field in the mutation.
+func (m *MigrationBatchMutation) LowerBound() (r int64, exists bool) {
+	v := m.lower_bound
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLowerBound returns the old "lower_bound" field's value of the MigrationBatch entity.
+// If the MigrationBatch object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationBatchMutation) OldLowerBound(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLowerBound is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLowerBound requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLowerBound: %w", err)
+	}
+	return oldValue.LowerBound, nil
+}
+
+// AddLowerBound adds i to the "lower_bound" field.
+func (m *MigrationBatchMutation) AddLowerBound(i int64) {
+	if m.addlower_bound != nil {
+		*m.addlower_bound += i
+	} else {
+		m.addlower_bound = &i
+	}
+}
+
+// AddedLowerBound returns the value that was added to the "lower_bound" field in this mutation.
+func (m *MigrationBatchMutation) AddedLowerBound() (r int64, exists bool) {
+	v := m.addlower_bound
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetLowerBound resets all changes to the "lower_bound" field.
+func (m *MigrationBatchMutation) ResetLowerBound() {
+	m.lower_bound = nil
+	m.addlower_bound = nil
+}
+
+// SetUpperBound sets the "upper_bound" field.
+func (m *MigrationBatchMutation) SetUpperBound(i int64) {
+	m.upper_bound = &i
+	m.addupper_bound = nil
+}
+
+// UpperBound returns the value of the "upper_bound" field in the mutation.
+func (m *MigrationBatchMutation) UpperBound() (r int64, exists bool) {
+	v := m.upper_bound
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpperBound returns the old "upper_bound" field's value of the MigrationBatch entity.
+// If the MigrationBatch object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationBatchMutation) OldUpperBound(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpperBound is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpperBound requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpperBound: %w", err)
+	}
+	return oldValue.UpperBound, nil
+}
+
+// AddUpperBound adds i to the "upper_bound" field.
+func (m *MigrationBatchMutation) AddUpperBound(i int64) {
+	if m.addupper_bound != nil {
+		*m.addupper_bound += i
+	} else {
+		m.addupper_bound = &i
+	}
+}
+
+// AddedUpperBound returns the value that was added to the "upper_bound" field in this mutation.
+func (m *MigrationBatchMutation) AddedUpperBound() (r int64, exists bool) {
+	v := m.addupper_bound
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUpperBound resets all changes to the "upper_bound" field.
+func (m *MigrationBatchMutation) ResetUpperBound() {
+	m.upper_bound = nil
+	m.addupper_bound = nil
+}
+
+// SetRowsAffected sets the "rows_affected" field.
+func (m *MigrationBatchMutation) SetRowsAffected(i int64) {
+	m.rows_affected = &i
+	m.addrows_affected = nil
+}
+
+// RowsAffected returns the value of the "rows_affected" field in the mutation.
+func (m *MigrationBatchMutation) RowsAffected() (r int64, exists bool) {
+	v := m.rows_affected
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRowsAffected returns the old "rows_affected" field's value of the MigrationBatch entity.
+// If the MigrationBatch object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationBatchMutation) OldRowsAffected(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRowsAffected is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRowsAffected requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRowsAffected: %w", err)
+	}
+	return oldValue.RowsAffected, nil
+}
+
+// AddRowsAffected adds i to the "rows_affected" field.
+func (m *MigrationBatchMutation) AddRowsAffected(i int64) {
+	if m.addrows_affected != nil {
+		*m.addrows_affected += i
+	} else {
+		m.addrows_affected = &i
+	}
+}
+
+// AddedRowsAffected returns the value that was added to the "rows_affected" field in this mutation.
+func (m *MigrationBatchMutation) AddedRowsAffected() (r int64, exists bool) {
+	v := m.addrows_affected
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRowsAffected resets all changes to the "rows_affected" field.
+func (m *MigrationBatchMutation) ResetRowsAffected() {
+	m.rows_affected = nil
+	m.addrows_affected = nil
+}
+
+// SetCreatedAt sets the "created_at" field.
+func (m *MigrationBatchMutation) SetCreatedAt(t time.Time) {
+	m.created_at = &t
+}
+
+// CreatedAt returns the value of the "created_at" field in the mutation.
+func (m *MigrationBatchMutation) CreatedAt() (r time.Time, exists bool) {
+	v := m.created_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCreatedAt returns the old "created_at" field's value of the MigrationBatch entity.
+// If the MigrationBatch object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationBatchMutation) OldCreatedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCreatedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCreatedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCreatedAt: %w", err)
+	}
+	return oldValue.CreatedAt, nil
+}
+
+// ResetCreatedAt resets all changes to the "created_at" field.
+func (m *MigrationBatchMutation) ResetCreatedAt() {
+	m.created_at = nil
+}
+
+// ClearExecution clears the "execution" edge to the MigrationExecution entity.
+func (m *MigrationBatchMutation) ClearExecution() {
+	m.clearedexecution = true
+	m.clearedFields[migrationbatch.FieldExecutionID] = struct{}{}
+}
+
+// ExecutionCleared reports if the "execution" edge to the MigrationExecution entity was cleared.
+func (m *MigrationBatchMutation) ExecutionCleared() bool {
+	return m.clearedexecution
+}
+
+// ExecutionIDs returns the "execution" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// ExecutionID instead. It exists only for internal usage by the builders.
+func (m *MigrationBatchMutation) ExecutionIDs() (ids []int) {
+	if id := m.execution; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetExecution resets all changes to the "execution" edge.
+func (m *MigrationBatchMutation) ResetExecution() {
+	m.execution = nil
+	m.clearedexecution = false
+}
+
+// Where appends a list predicates to the MigrationBatchMutation builder.
+func (m *MigrationBatchMutation) Where(ps ...predicate.MigrationBatch) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the MigrationBatchMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *MigrationBatchMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.MigrationBatch, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *MigrationBatchMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *MigrationBatchMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (MigrationBatch).
+func (m *MigrationBatchMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *MigrationBatchMutation) Fields() []string {
+	fields := make([]string, 0, 6)
+	if m.execution != nil {
+		fields = append(fields, migrationbatch.FieldExecutionID)
+	}
+	if m.batch_index != nil {
+		fields = append(fields, migrationbatch.FieldBatchIndex)
+	}
+	if m.lower_bound != nil {
+		fields = append(fields, migrationbatch.FieldLowerBound)
+	}
+	if m.upper_bound != nil {
+		fields = append(fields, migrationbatch.FieldUpperBound)
+	}
+	if m.rows_affected != nil {
+		fields = append(fields, migrationbatch.FieldRowsAffected)
+	}
+	if m.created_at != nil {
+		fields = append(fields, migrationbatch.FieldCreatedAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *MigrationBatchMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case migrationbatch.FieldExecutionID:
+		return m.ExecutionID()
+	case migrationbatch.FieldBatchIndex:
+		return m.BatchIndex()
+	case migrationbatch.FieldLowerBound:
+		return m.LowerBound()
+	case migrationbatch.FieldUpperBound:
+		return m.UpperBound()
+	case migrationbatch.FieldRowsAffected:
+		return m.RowsAffected()
+	case migrationbatch.FieldCreatedAt:
+		return m.CreatedAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *MigrationBatchMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case migrationbatch.FieldExecutionID:
+		return m.OldExecutionID(ctx)
+	case migrationbatch.FieldBatchIndex:
+		return m.OldBatchIndex(ctx)
+	case migrationbatch.FieldLowerBound:
+		return m.OldLowerBound(ctx)
+	case migrationbatch.FieldUpperBound:
+		return m.OldUpperBound(ctx)
+	case migrationbatch.FieldRowsAffected:
+		return m.OldRowsAffected(ctx)
+	case migrationbatch.FieldCreatedAt:
+		return m.OldCreatedAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown MigrationBatch field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *MigrationBatchMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case migrationbatch.FieldExecutionID:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExecutionID(v)
+		return nil
+	case migrationbatch.FieldBatchIndex:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBatchIndex(v)
+		return nil
+	case migrationbatch.FieldLowerBound:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLowerBound(v)
+		return nil
+	case migrationbatch.FieldUpperBound:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpperBound(v)
+		return nil
+	case migrationbatch.FieldRowsAffected:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRowsAffected(v)
+		return nil
+	case migrationbatch.FieldCreatedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCreatedAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown MigrationBatch field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *MigrationBatchMutation) AddedFields() []string {
+	var fields []string
+	if m.addbatch_index != nil {
+		fields = append(fields, migrationbatch.FieldBatchIndex)
+	}
+	if m.addlower_bound != nil {
+		fields = append(fields, migrationbatch.FieldLowerBound)
+	}
+	if m.addupper_bound != nil {
+		fields = append(fields, migrationbatch.FieldUpperBound)
+	}
+	if m.addrows_affected != nil {
+		fields = append(fields, migrationbatch.FieldRowsAffected)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *MigrationBatchMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case migrationbatch.FieldBatchIndex:
+		return m.AddedBatchIndex()
+	case migrationbatch.FieldLowerBound:
+		return m.AddedLowerBound()
+	case migrationbatch.FieldUpperBound:
+		return m.AddedUpperBound()
+	case migrationbatch.FieldRowsAffected:
+		return m.AddedRowsAffected()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *MigrationBatchMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case migrationbatch.FieldBatchIndex:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddBatchIndex(v)
+		return nil
+	case migrationbatch.FieldLowerBound:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddLowerBound(v)
+		return nil
+	case migrationbatch.FieldUpperBound:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUpperBound(v)
+		return nil
+	case migrationbatch.FieldRowsAffected:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRowsAffected(v)
+		return nil
+	}
+	return fmt.Errorf("unknown MigrationBatch numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *MigrationBatchMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *MigrationBatchMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *MigrationBatchMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown MigrationBatch nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *MigrationBatchMutation) ResetField(name string) error {
+	switch name {
+	case migrationbatch.FieldExecutionID:
+		m.ResetExecutionID()
+		return nil
+	case migrationbatch.FieldBatchIndex:
+		m.ResetBatchIndex()
+		return nil
+	case migrationbatch.FieldLowerBound:
+		m.ResetLowerBound()
+		return nil
+	case migrationbatch.FieldUpperBound:
+		m.ResetUpperBound()
+		return nil
+	case migrationbatch.FieldRowsAffected:
+		m.ResetRowsAffected()
+		return nil
+	case migrationbatch.FieldCreatedAt:
+		m.ResetCreatedAt()
+		return nil
+	}
+	return fmt.Errorf("unknown MigrationBatch field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *MigrationBatchMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.execution != nil {
+		edges = append(edges, migrationbatch.EdgeExecution)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *MigrationBatchMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case migrationbatch.EdgeExecution:
+		if id := m.execution; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *MigrationBatchMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *MigrationBatchMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *MigrationBatchMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedexecution {
+		edges = append(edges, migrationbatch.EdgeExecution)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *MigrationBatchMutation) EdgeCleared(name string) bool {
+	switch name {
+	case migrationbatch.EdgeExecution:
+		return m.clearedexecution
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *MigrationBatchMutation) ClearEdge(name string) error {
+	switch name {
+	case migrationbatch.EdgeExecution:
+		m.ClearExecution()
+		return nil
+	}
+	return fmt.Errorf("unknown MigrationBatch unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *MigrationBatchMutation) ResetEdge(name string) error {
+	switch name {
+	case migrationbatch.EdgeExecution:
+		m.ResetExecution()
+		return nil
+	}
+	return fmt.Errorf("unknown MigrationBatch edge %s", name)
 }
 
 // MigrationExecutionMutation represents an operation that mutates the MigrationExecution nodes in the graph.
@@ -5700,6 +6587,12 @@ type MigrationExecutionMutation struct {
 	snapshots         map[int]struct{}
 	removedsnapshots  map[int]struct{}
 	clearedsnapshots  bool
+	approvals         map[int]struct{}
+	removedapprovals  map[int]struct{}
+	clearedapprovals  bool
+	batches           map[int]struct{}
+	removedbatches    map[int]struct{}
+	clearedbatches    bool
 	done              bool
 	oldValue          func(context.Context) (*MigrationExecution, error)
 	predicates        []predicate.MigrationExecution
@@ -6668,6 +7561,114 @@ func (m *MigrationExecutionMutation) ResetSnapshots() {
 	m.removedsnapshots = nil
 }
 
+// AddApprovalIDs adds the "approvals" edge to the MigrationApproval entity by ids.
+func (m *MigrationExecutionMutation) AddApprovalIDs(ids ...int) {
+	if m.approvals == nil {
+		m.approvals = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.approvals[ids[i]] = struct{}{}
+	}
+}
+
+// ClearApprovals clears the "approvals" edge to the MigrationApproval entity.
+func (m *MigrationExecutionMutation) ClearApprovals() {
+	m.clearedapprovals = true
+}
+
+// ApprovalsCleared reports if the "approvals" edge to the MigrationApproval entity was cleared.
+func (m *MigrationExecutionMutation) ApprovalsCleared() bool {
+	return m.clearedapprovals
+}
+
+// RemoveApprovalIDs removes the "approvals" edge to the MigrationApproval entity by IDs.
+func (m *MigrationExecutionMutation) RemoveApprovalIDs(ids ...int) {
+	if m.removedapprovals == nil {
+		m.removedapprovals = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.approvals, ids[i])
+		m.removedapprovals[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedApprovals returns the removed IDs of the "approvals" edge to the MigrationApproval entity.
+func (m *MigrationExecutionMutation) RemovedApprovalsIDs() (ids []int) {
+	for id := range m.removedapprovals {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ApprovalsIDs returns the "approvals" edge IDs in the mutation.
+func (m *MigrationExecutionMutation) ApprovalsIDs() (ids []int) {
+	for id := range m.approvals {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetApprovals resets all changes to the "approvals" edge.
+func (m *MigrationExecutionMutation) ResetApprovals() {
+	m.approvals = nil
+	m.clearedapprovals = false
+	m.removedapprovals = nil
+}
+
+// AddBatchIDs adds the "batches" edge to the MigrationBatch entity by ids.
+func (m *MigrationExecutionMutation) AddBatchIDs(ids ...int) {
+	if m.batches == nil {
+		m.batches = make(map[int]struct{})
+	}
+	for i := range ids {
+		m.batches[ids[i]] = struct{}{}
+	}
+}
+
+// ClearBatches clears the "batches" edge to the MigrationBatch entity.
+func (m *MigrationExecutionMutation) ClearBatches() {
+	m.clearedbatches = true
+}
+
+// BatchesCleared reports if the "batches" edge to the MigrationBatch entity was cleared.
+func (m *MigrationExecutionMutation) BatchesCleared() bool {
+	return m.clearedbatches
+}
+
+// RemoveBatchIDs removes the "batches" edge to the MigrationBatch entity by IDs.
+func (m *MigrationExecutionMutation) RemoveBatchIDs(ids ...int) {
+	if m.removedbatches == nil {
+		m.removedbatches = make(map[int]struct{})
+	}
+	for i := range ids {
+		delete(m.batches, ids[i])
+		m.removedbatches[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedBatches returns the removed IDs of the "batches" edge to the MigrationBatch entity.
+func (m *MigrationExecutionMutation) RemovedBatchesIDs() (ids []int) {
+	for id := range m.removedbatches {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// BatchesIDs returns the "batches" edge IDs in the mutation.
+func (m *MigrationExecutionMutation) BatchesIDs() (ids []int) {
+	for id := range m.batches {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetBatches resets all changes to the "batches" edge.
+func (m *MigrationExecutionMutation) ResetBatches() {
+	m.batches = nil
+	m.clearedbatches = false
+	m.removedbatches = nil
+}
+
 // Where appends a list predicates to the MigrationExecutionMutation builder.
 func (m *MigrationExecutionMutation) Where(ps ...predicate.MigrationExecution) {
 	m.predicates = append(m.predicates, ps...)
@@ -7112,7 +8113,7 @@ func (m *MigrationExecutionMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *MigrationExecutionMutation) AddedEdges() []string {
-	edges := make([]string, 0, 5)
+	edges := make([]string, 0, 7)
 	if m.migration != nil {
 		edges = append(edges, migrationexecution.EdgeMigration)
 	}
@@ -7127,6 +8128,12 @@ func (m *MigrationExecutionMutation) AddedEdges() []string {
 	}
 	if m.snapshots != nil {
 		edges = append(edges, migrationexecution.EdgeSnapshots)
+	}
+	if m.approvals != nil {
+		edges = append(edges, migrationexecution.EdgeApprovals)
+	}
+	if m.batches != nil {
+		edges = append(edges, migrationexecution.EdgeBatches)
 	}
 	return edges
 }
@@ -7159,18 +8166,36 @@ func (m *MigrationExecutionMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case migrationexecution.EdgeApprovals:
+		ids := make([]ent.Value, 0, len(m.approvals))
+		for id := range m.approvals {
+			ids = append(ids, id)
+		}
+		return ids
+	case migrationexecution.EdgeBatches:
+		ids := make([]ent.Value, 0, len(m.batches))
+		for id := range m.batches {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *MigrationExecutionMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 5)
+	edges := make([]string, 0, 7)
 	if m.removedjobs != nil {
 		edges = append(edges, migrationexecution.EdgeJobs)
 	}
 	if m.removedsnapshots != nil {
 		edges = append(edges, migrationexecution.EdgeSnapshots)
+	}
+	if m.removedapprovals != nil {
+		edges = append(edges, migrationexecution.EdgeApprovals)
+	}
+	if m.removedbatches != nil {
+		edges = append(edges, migrationexecution.EdgeBatches)
 	}
 	return edges
 }
@@ -7191,13 +8216,25 @@ func (m *MigrationExecutionMutation) RemovedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case migrationexecution.EdgeApprovals:
+		ids := make([]ent.Value, 0, len(m.removedapprovals))
+		for id := range m.removedapprovals {
+			ids = append(ids, id)
+		}
+		return ids
+	case migrationexecution.EdgeBatches:
+		ids := make([]ent.Value, 0, len(m.removedbatches))
+		for id := range m.removedbatches {
+			ids = append(ids, id)
+		}
+		return ids
 	}
 	return nil
 }
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *MigrationExecutionMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 5)
+	edges := make([]string, 0, 7)
 	if m.clearedmigration {
 		edges = append(edges, migrationexecution.EdgeMigration)
 	}
@@ -7212,6 +8249,12 @@ func (m *MigrationExecutionMutation) ClearedEdges() []string {
 	}
 	if m.clearedsnapshots {
 		edges = append(edges, migrationexecution.EdgeSnapshots)
+	}
+	if m.clearedapprovals {
+		edges = append(edges, migrationexecution.EdgeApprovals)
+	}
+	if m.clearedbatches {
+		edges = append(edges, migrationexecution.EdgeBatches)
 	}
 	return edges
 }
@@ -7230,6 +8273,10 @@ func (m *MigrationExecutionMutation) EdgeCleared(name string) bool {
 		return m.clearedjobs
 	case migrationexecution.EdgeSnapshots:
 		return m.clearedsnapshots
+	case migrationexecution.EdgeApprovals:
+		return m.clearedapprovals
+	case migrationexecution.EdgeBatches:
+		return m.clearedbatches
 	}
 	return false
 }
@@ -7270,6 +8317,12 @@ func (m *MigrationExecutionMutation) ResetEdge(name string) error {
 	case migrationexecution.EdgeSnapshots:
 		m.ResetSnapshots()
 		return nil
+	case migrationexecution.EdgeApprovals:
+		m.ResetApprovals()
+		return nil
+	case migrationexecution.EdgeBatches:
+		m.ResetBatches()
+		return nil
 	}
 	return fmt.Errorf("unknown MigrationExecution edge %s", name)
 }
@@ -7285,6 +8338,7 @@ type MigrationJobMutation struct {
 	status           *migrationjob.Status
 	attempts         *int
 	addattempts      *int
+	next_attempt_at  *time.Time
 	traceparent      *string
 	locked_by        *string
 	locked_at        *time.Time
@@ -7588,6 +8642,55 @@ func (m *MigrationJobMutation) AddedAttempts() (r int, exists bool) {
 func (m *MigrationJobMutation) ResetAttempts() {
 	m.attempts = nil
 	m.addattempts = nil
+}
+
+// SetNextAttemptAt sets the "next_attempt_at" field.
+func (m *MigrationJobMutation) SetNextAttemptAt(t time.Time) {
+	m.next_attempt_at = &t
+}
+
+// NextAttemptAt returns the value of the "next_attempt_at" field in the mutation.
+func (m *MigrationJobMutation) NextAttemptAt() (r time.Time, exists bool) {
+	v := m.next_attempt_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldNextAttemptAt returns the old "next_attempt_at" field's value of the MigrationJob entity.
+// If the MigrationJob object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *MigrationJobMutation) OldNextAttemptAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldNextAttemptAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldNextAttemptAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldNextAttemptAt: %w", err)
+	}
+	return oldValue.NextAttemptAt, nil
+}
+
+// ClearNextAttemptAt clears the value of the "next_attempt_at" field.
+func (m *MigrationJobMutation) ClearNextAttemptAt() {
+	m.next_attempt_at = nil
+	m.clearedFields[migrationjob.FieldNextAttemptAt] = struct{}{}
+}
+
+// NextAttemptAtCleared returns if the "next_attempt_at" field was cleared in this mutation.
+func (m *MigrationJobMutation) NextAttemptAtCleared() bool {
+	_, ok := m.clearedFields[migrationjob.FieldNextAttemptAt]
+	return ok
+}
+
+// ResetNextAttemptAt resets all changes to the "next_attempt_at" field.
+func (m *MigrationJobMutation) ResetNextAttemptAt() {
+	m.next_attempt_at = nil
+	delete(m.clearedFields, migrationjob.FieldNextAttemptAt)
 }
 
 // SetTraceparent sets the "traceparent" field.
@@ -8261,7 +9364,7 @@ func (m *MigrationJobMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *MigrationJobMutation) Fields() []string {
-	fields := make([]string, 0, 16)
+	fields := make([]string, 0, 17)
 	if m.execution != nil {
 		fields = append(fields, migrationjob.FieldExecutionID)
 	}
@@ -8273,6 +9376,9 @@ func (m *MigrationJobMutation) Fields() []string {
 	}
 	if m.attempts != nil {
 		fields = append(fields, migrationjob.FieldAttempts)
+	}
+	if m.next_attempt_at != nil {
+		fields = append(fields, migrationjob.FieldNextAttemptAt)
 	}
 	if m.traceparent != nil {
 		fields = append(fields, migrationjob.FieldTraceparent)
@@ -8326,6 +9432,8 @@ func (m *MigrationJobMutation) Field(name string) (ent.Value, bool) {
 		return m.Status()
 	case migrationjob.FieldAttempts:
 		return m.Attempts()
+	case migrationjob.FieldNextAttemptAt:
+		return m.NextAttemptAt()
 	case migrationjob.FieldTraceparent:
 		return m.Traceparent()
 	case migrationjob.FieldLockedBy:
@@ -8367,6 +9475,8 @@ func (m *MigrationJobMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldStatus(ctx)
 	case migrationjob.FieldAttempts:
 		return m.OldAttempts(ctx)
+	case migrationjob.FieldNextAttemptAt:
+		return m.OldNextAttemptAt(ctx)
 	case migrationjob.FieldTraceparent:
 		return m.OldTraceparent(ctx)
 	case migrationjob.FieldLockedBy:
@@ -8427,6 +9537,13 @@ func (m *MigrationJobMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetAttempts(v)
+		return nil
+	case migrationjob.FieldNextAttemptAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetNextAttemptAt(v)
 		return nil
 	case migrationjob.FieldTraceparent:
 		v, ok := value.(string)
@@ -8605,6 +9722,9 @@ func (m *MigrationJobMutation) AddField(name string, value ent.Value) error {
 // mutation.
 func (m *MigrationJobMutation) ClearedFields() []string {
 	var fields []string
+	if m.FieldCleared(migrationjob.FieldNextAttemptAt) {
+		fields = append(fields, migrationjob.FieldNextAttemptAt)
+	}
 	if m.FieldCleared(migrationjob.FieldTraceparent) {
 		fields = append(fields, migrationjob.FieldTraceparent)
 	}
@@ -8646,6 +9766,9 @@ func (m *MigrationJobMutation) FieldCleared(name string) bool {
 // error if the field is not defined in the schema.
 func (m *MigrationJobMutation) ClearField(name string) error {
 	switch name {
+	case migrationjob.FieldNextAttemptAt:
+		m.ClearNextAttemptAt()
+		return nil
 	case migrationjob.FieldTraceparent:
 		m.ClearTraceparent()
 		return nil
@@ -8692,6 +9815,9 @@ func (m *MigrationJobMutation) ResetField(name string) error {
 		return nil
 	case migrationjob.FieldAttempts:
 		m.ResetAttempts()
+		return nil
+	case migrationjob.FieldNextAttemptAt:
+		m.ResetNextAttemptAt()
 		return nil
 	case migrationjob.FieldTraceparent:
 		m.ResetTraceparent()

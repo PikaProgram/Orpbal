@@ -4,6 +4,8 @@ package ent
 
 import (
 	"Orpbal/ent/migration"
+	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/platformuser"
@@ -337,6 +339,36 @@ func (meu *MigrationExecutionUpdate) AddSnapshots(s ...*SchemaSnapshot) *Migrati
 	return meu.AddSnapshotIDs(ids...)
 }
 
+// AddApprovalIDs adds the "approvals" edge to the MigrationApproval entity by IDs.
+func (meu *MigrationExecutionUpdate) AddApprovalIDs(ids ...int) *MigrationExecutionUpdate {
+	meu.mutation.AddApprovalIDs(ids...)
+	return meu
+}
+
+// AddApprovals adds the "approvals" edges to the MigrationApproval entity.
+func (meu *MigrationExecutionUpdate) AddApprovals(m ...*MigrationApproval) *MigrationExecutionUpdate {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meu.AddApprovalIDs(ids...)
+}
+
+// AddBatchIDs adds the "batches" edge to the MigrationBatch entity by IDs.
+func (meu *MigrationExecutionUpdate) AddBatchIDs(ids ...int) *MigrationExecutionUpdate {
+	meu.mutation.AddBatchIDs(ids...)
+	return meu
+}
+
+// AddBatches adds the "batches" edges to the MigrationBatch entity.
+func (meu *MigrationExecutionUpdate) AddBatches(m ...*MigrationBatch) *MigrationExecutionUpdate {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meu.AddBatchIDs(ids...)
+}
+
 // Mutation returns the MigrationExecutionMutation object of the builder.
 func (meu *MigrationExecutionUpdate) Mutation() *MigrationExecutionMutation {
 	return meu.mutation
@@ -400,6 +432,48 @@ func (meu *MigrationExecutionUpdate) RemoveSnapshots(s ...*SchemaSnapshot) *Migr
 		ids[i] = s[i].ID
 	}
 	return meu.RemoveSnapshotIDs(ids...)
+}
+
+// ClearApprovals clears all "approvals" edges to the MigrationApproval entity.
+func (meu *MigrationExecutionUpdate) ClearApprovals() *MigrationExecutionUpdate {
+	meu.mutation.ClearApprovals()
+	return meu
+}
+
+// RemoveApprovalIDs removes the "approvals" edge to MigrationApproval entities by IDs.
+func (meu *MigrationExecutionUpdate) RemoveApprovalIDs(ids ...int) *MigrationExecutionUpdate {
+	meu.mutation.RemoveApprovalIDs(ids...)
+	return meu
+}
+
+// RemoveApprovals removes "approvals" edges to MigrationApproval entities.
+func (meu *MigrationExecutionUpdate) RemoveApprovals(m ...*MigrationApproval) *MigrationExecutionUpdate {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meu.RemoveApprovalIDs(ids...)
+}
+
+// ClearBatches clears all "batches" edges to the MigrationBatch entity.
+func (meu *MigrationExecutionUpdate) ClearBatches() *MigrationExecutionUpdate {
+	meu.mutation.ClearBatches()
+	return meu
+}
+
+// RemoveBatchIDs removes the "batches" edge to MigrationBatch entities by IDs.
+func (meu *MigrationExecutionUpdate) RemoveBatchIDs(ids ...int) *MigrationExecutionUpdate {
+	meu.mutation.RemoveBatchIDs(ids...)
+	return meu
+}
+
+// RemoveBatches removes "batches" edges to MigrationBatch entities.
+func (meu *MigrationExecutionUpdate) RemoveBatches(m ...*MigrationBatch) *MigrationExecutionUpdate {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meu.RemoveBatchIDs(ids...)
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -704,6 +778,96 @@ func (meu *MigrationExecutionUpdate) sqlSave(ctx context.Context) (n int, err er
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(schemasnapshot.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if meu.mutation.ApprovalsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meu.mutation.RemovedApprovalsIDs(); len(nodes) > 0 && !meu.mutation.ApprovalsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meu.mutation.ApprovalsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if meu.mutation.BatchesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meu.mutation.RemovedBatchesIDs(); len(nodes) > 0 && !meu.mutation.BatchesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meu.mutation.BatchesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {
@@ -1036,6 +1200,36 @@ func (meuo *MigrationExecutionUpdateOne) AddSnapshots(s ...*SchemaSnapshot) *Mig
 	return meuo.AddSnapshotIDs(ids...)
 }
 
+// AddApprovalIDs adds the "approvals" edge to the MigrationApproval entity by IDs.
+func (meuo *MigrationExecutionUpdateOne) AddApprovalIDs(ids ...int) *MigrationExecutionUpdateOne {
+	meuo.mutation.AddApprovalIDs(ids...)
+	return meuo
+}
+
+// AddApprovals adds the "approvals" edges to the MigrationApproval entity.
+func (meuo *MigrationExecutionUpdateOne) AddApprovals(m ...*MigrationApproval) *MigrationExecutionUpdateOne {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meuo.AddApprovalIDs(ids...)
+}
+
+// AddBatchIDs adds the "batches" edge to the MigrationBatch entity by IDs.
+func (meuo *MigrationExecutionUpdateOne) AddBatchIDs(ids ...int) *MigrationExecutionUpdateOne {
+	meuo.mutation.AddBatchIDs(ids...)
+	return meuo
+}
+
+// AddBatches adds the "batches" edges to the MigrationBatch entity.
+func (meuo *MigrationExecutionUpdateOne) AddBatches(m ...*MigrationBatch) *MigrationExecutionUpdateOne {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meuo.AddBatchIDs(ids...)
+}
+
 // Mutation returns the MigrationExecutionMutation object of the builder.
 func (meuo *MigrationExecutionUpdateOne) Mutation() *MigrationExecutionMutation {
 	return meuo.mutation
@@ -1099,6 +1293,48 @@ func (meuo *MigrationExecutionUpdateOne) RemoveSnapshots(s ...*SchemaSnapshot) *
 		ids[i] = s[i].ID
 	}
 	return meuo.RemoveSnapshotIDs(ids...)
+}
+
+// ClearApprovals clears all "approvals" edges to the MigrationApproval entity.
+func (meuo *MigrationExecutionUpdateOne) ClearApprovals() *MigrationExecutionUpdateOne {
+	meuo.mutation.ClearApprovals()
+	return meuo
+}
+
+// RemoveApprovalIDs removes the "approvals" edge to MigrationApproval entities by IDs.
+func (meuo *MigrationExecutionUpdateOne) RemoveApprovalIDs(ids ...int) *MigrationExecutionUpdateOne {
+	meuo.mutation.RemoveApprovalIDs(ids...)
+	return meuo
+}
+
+// RemoveApprovals removes "approvals" edges to MigrationApproval entities.
+func (meuo *MigrationExecutionUpdateOne) RemoveApprovals(m ...*MigrationApproval) *MigrationExecutionUpdateOne {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meuo.RemoveApprovalIDs(ids...)
+}
+
+// ClearBatches clears all "batches" edges to the MigrationBatch entity.
+func (meuo *MigrationExecutionUpdateOne) ClearBatches() *MigrationExecutionUpdateOne {
+	meuo.mutation.ClearBatches()
+	return meuo
+}
+
+// RemoveBatchIDs removes the "batches" edge to MigrationBatch entities by IDs.
+func (meuo *MigrationExecutionUpdateOne) RemoveBatchIDs(ids ...int) *MigrationExecutionUpdateOne {
+	meuo.mutation.RemoveBatchIDs(ids...)
+	return meuo
+}
+
+// RemoveBatches removes "batches" edges to MigrationBatch entities.
+func (meuo *MigrationExecutionUpdateOne) RemoveBatches(m ...*MigrationBatch) *MigrationExecutionUpdateOne {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return meuo.RemoveBatchIDs(ids...)
 }
 
 // Where appends a list predicates to the MigrationExecutionUpdate builder.
@@ -1433,6 +1669,96 @@ func (meuo *MigrationExecutionUpdateOne) sqlSave(ctx context.Context) (_node *Mi
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(schemasnapshot.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if meuo.mutation.ApprovalsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meuo.mutation.RemovedApprovalsIDs(); len(nodes) > 0 && !meuo.mutation.ApprovalsCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meuo.mutation.ApprovalsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if meuo.mutation.BatchesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
+			},
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meuo.mutation.RemovedBatchesIDs(); len(nodes) > 0 && !meuo.mutation.BatchesCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := meuo.mutation.BatchesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

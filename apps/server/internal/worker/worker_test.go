@@ -14,6 +14,7 @@ import (
 	"Orpbal/ent"
 	"Orpbal/ent/databaseconnection"
 	"Orpbal/ent/migration"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/schemasnapshot"
@@ -630,6 +631,177 @@ func TestWorkerBatchCancel(t *testing.T) {
 	}
 	if migRow.Status != migration.StatusPartial && migRow.Status != migration.StatusCancelled {
 		t.Fatalf("migration status = %s, want partial or cancelled", migRow.Status)
+	}
+}
+
+func TestWorkerEvidenceCheckSkipsCommittedExecution(t *testing.T) {
+	r, adminDB, client, connectionID, _ := newWorkerEnv(t)
+
+	table := fmt.Sprintf("w_evidence_%d_%d", os.Getpid(), wkSeq.Add(1))
+	dropTargetTable(t, adminDB, "public", table)
+	t.Cleanup(func() { dropTargetTable(t, adminDB, "public", table) })
+
+	_, exec, job := seedMigration(t, client, connectionID,
+		fmt.Sprintf("CREATE TABLE public.%s (id int PRIMARY KEY)", table), "")
+	ctx := context.Background()
+	// A previous attempt committed and recorded success, then crashed before
+	// finishing the job. The worker must not execute the SQL again.
+	if _, err := client.MigrationExecution.UpdateOneID(exec.ID).
+		SetStatus(migrationexecution.StatusSuccess).
+		SetSQLExecuted("previously committed").
+		SetFinishedAt(time.Now().UTC()).
+		Save(ctx); err != nil {
+		t.Fatalf("mark committed: %v", err)
+	}
+
+	runOneJob(t, r, job.ID)
+
+	if tableExists(t, adminDB, "public", table) {
+		t.Fatalf("evidence check re-ran SQL; table %s should not exist", table)
+	}
+	row := jobRow(t, client, job.ID)
+	if row.Status != migrationjob.StatusSuccess {
+		t.Fatalf("job status = %s, want success", row.Status)
+	}
+	after := execRow(t, client, exec.ID)
+	if after.Status != migrationexecution.StatusSuccess {
+		t.Fatalf("execution status = %s, want success", after.Status)
+	}
+}
+
+func TestWorkerBatchRevertReverseOrder(t *testing.T) {
+	r, adminDB, client, connectionID, _ := newWorkerEnv(t)
+
+	table := fmt.Sprintf("w_revert_%d_%d", os.Getpid(), wkSeq.Add(1))
+	dropTargetTable(t, adminDB, "public", table)
+	t.Cleanup(func() { dropTargetTable(t, adminDB, "public", table) })
+	if _, err := adminDB.Exec(fmt.Sprintf(
+		"CREATE TABLE public.%s (id int PRIMARY KEY, status text)", table)); err != nil {
+		t.Fatalf("create table: %v", err)
+	}
+	values := ""
+	for i := 1; i <= 30; i++ {
+		if i > 1 {
+			values += ","
+		}
+		values += fmt.Sprintf("(%d,'done')", i)
+	}
+	if _, err := adminDB.Exec(fmt.Sprintf("INSERT INTO public.%s (id, status) VALUES %s", table, values)); err != nil {
+		t.Fatalf("seed rows: %v", err)
+	}
+
+	ctx := context.Background()
+	author, err := client.PlatformUser.Create().
+		SetUsername(fmt.Sprintf("wuser-%d", wkSeq.Add(1))).
+		SetPasswordHash("x").
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create author: %v", err)
+	}
+	upTemplate := fmt.Sprintf("UPDATE %s SET status='done' WHERE id > {{last_id}} AND id <= {{upper_id}}", table)
+	mig, err := client.Migration.Create().
+		SetConnectionID(connectionID).
+		SetVersion(int(wkSeq.Add(1))).
+		SetSQLUp(upTemplate).
+		SetSQLDown("SELECT 1").
+		SetStatus(migration.StatusPartial).
+		SetAuthorID(author.ID).
+		SetBatchSize(10).
+		SetBatchTable(table).
+		SetCursorColumn("id").
+		SetTemplate(upTemplate).
+		SetMinID(1).
+		SetMaxID(30).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create migration: %v", err)
+	}
+	original, err := client.MigrationExecution.Create().
+		SetMigrationID(mig.ID).
+		SetConnectionID(connectionID).
+		SetKind(migrationexecution.KindUp).
+		SetStatus(migrationexecution.StatusPartial).
+		SetActorID(author.ID).
+		SetSQLExecuted(upTemplate).
+		SetBatchCursor(30).
+		SetBatchesDone(3).
+		SetRowsDone(30).
+		SetFinishedAt(time.Now().UTC()).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create original execution: %v", err)
+	}
+	for i, bounds := range [][2]int64{{0, 10}, {10, 20}, {20, 30}} {
+		if err := r.recordBatch(ctx, original.ID, i+1, bounds[0], bounds[1], 10); err != nil {
+			t.Fatalf("record batch %d: %v", i+1, err)
+		}
+	}
+	compensation := fmt.Sprintf(
+		"UPDATE %s SET status = CASE WHEN id = 1 THEN status || ',' || {{upper_id}} ELSE 'undone' END "+
+			"WHERE id = 1 OR (id > {{last_id}} AND id <= {{upper_id}})", table)
+	revert, err := client.MigrationExecution.Create().
+		SetMigrationID(mig.ID).
+		SetConnectionID(connectionID).
+		SetKind(migrationexecution.KindBatchRevert).
+		SetStatus(migrationexecution.StatusQueued).
+		SetActorID(author.ID).
+		SetRevertedExecutionID(original.ID).
+		SetSQLDownExecuted(compensation).
+		SetSQLExecuted(compensation).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create batch_revert execution: %v", err)
+	}
+	job, err := client.MigrationJob.Create().
+		SetExecutionID(revert.ID).
+		SetConnectionID(connectionID).
+		Save(ctx)
+	if err != nil {
+		t.Fatalf("create batch_revert job: %v", err)
+	}
+
+	runOneJob(t, r, job.ID)
+
+	row := jobRow(t, client, job.ID)
+	if row.Status != migrationjob.StatusSuccess {
+		t.Fatalf("revert job status = %s, want success (error=%s)", row.Status, row.Error)
+	}
+	after := execRow(t, client, revert.ID)
+	if after.Status != migrationexecution.StatusSuccess {
+		t.Fatalf("revert execution status = %s, want success (error=%s)", after.Status, after.Error)
+	}
+	if after.RevertedExecutionID == nil || *after.RevertedExecutionID != original.ID {
+		t.Fatalf("revert execution reverted_execution_id = %v, want %d", after.RevertedExecutionID, original.ID)
+	}
+	var sentinel string
+	if err := adminDB.QueryRow(fmt.Sprintf("SELECT status FROM public.%s WHERE id=1", table)).Scan(&sentinel); err != nil {
+		t.Fatalf("read sentinel: %v", err)
+	}
+	if sentinel != "done,30,20,10" {
+		t.Fatalf("compensation order = %q, want reverse 30,20,10", sentinel)
+	}
+	var undone int
+	if err := adminDB.QueryRow(fmt.Sprintf("SELECT count(*) FROM public.%s WHERE status='undone'", table)).Scan(&undone); err != nil {
+		t.Fatalf("count undone: %v", err)
+	}
+	if undone != 29 {
+		t.Fatalf("undone rows = %d, want 29", undone)
+	}
+	scopes, err := client.MigrationBatch.Query().
+		Where(migrationbatch.ExecutionID(revert.ID)).
+		All(ctx)
+	if err != nil {
+		t.Fatalf("load reverted scopes: %v", err)
+	}
+	if len(scopes) != 3 {
+		t.Fatalf("reverted batch scopes = %d, want 3", len(scopes))
+	}
+	migRow, err := client.Migration.Query().Where(migration.ID(mig.ID)).Only(ctx)
+	if err != nil {
+		t.Fatalf("load migration: %v", err)
+	}
+	if migRow.Status != migration.StatusCancelled {
+		t.Fatalf("migration status = %s, want cancelled", migRow.Status)
 	}
 }
 

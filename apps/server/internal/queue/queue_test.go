@@ -289,7 +289,8 @@ func TestFinishFailedTransientRetries(t *testing.T) {
 	}
 	job.Release()
 
-	// Transient deadlock error: attempts=1 < 3, so back to queued.
+	// Transient deadlock error: attempts=1 < 3, so back to queued with a
+	// fresh execution row and a bounded backoff.
 	retry, err := q.FinishFailed(ctx, job.ID, "w1", "pq: deadlock detected (40P01)")
 	if err != nil {
 		t.Fatalf("FinishFailed: %v", err)
@@ -300,12 +301,32 @@ func TestFinishFailedTransientRetries(t *testing.T) {
 	if got := jobStatus(t, db, job.ID); got != "queued" {
 		t.Fatalf("job status = %s, want queued", got)
 	}
-	if got := execStatus(t, db, s.executionID); got != "queued" {
-		t.Fatalf("execution status = %s, want queued", got)
+	if got := execStatus(t, db, s.executionID); got != "failed" {
+		t.Fatalf("failed attempt status = %s, want failed (history preserved)", got)
 	}
+	var (
+		nextExec   int
+		nextAt     time.Time
+		currentExec = s.executionID
+	)
+	if err := db.QueryRow("SELECT execution_id, next_attempt_at FROM migration_jobs WHERE id=$1", job.ID).
+		Scan(&nextExec, &nextAt); err != nil {
+		t.Fatalf("retry row: %v", err)
+	}
+	if nextExec == s.executionID {
+		t.Fatal("retry reused the failed execution; want a new attempt row")
+	}
+	if !nextAt.After(time.Now()) {
+		t.Fatalf("next_attempt_at = %v, want future backoff", nextAt)
+	}
+	currentExec = nextExec
 
 	// Drive it to terminal: two more transient failures exhaust the budget.
 	for i := 2; i <= 3; i++ {
+		// Skip the backoff wait for the test; the assertion above covers it.
+		if _, err := db.Exec("UPDATE migration_jobs SET next_attempt_at=NULL WHERE id=$1", job.ID); err != nil {
+			t.Fatalf("clear backoff: %v", err)
+		}
 		again, err := q.Claim(ctx, "w2", 30*time.Second)
 		if err != nil {
 			t.Fatalf("attempt %d Claim: %v", i, err)
@@ -314,21 +335,40 @@ func TestFinishFailedTransientRetries(t *testing.T) {
 			again.Release()
 			t.Fatalf("attempt %d claimed job %d, want %d", i, again.ID, job.ID)
 		}
+		if again.ExecutionID != currentExec {
+			again.Release()
+			t.Fatalf("attempt %d execution = %d, want queued retry %d", i, again.ExecutionID, currentExec)
+		}
 		willRetry, err := q.FinishFailed(ctx, again.ID, "w2", "pq: deadlock detected (40P01)")
 		again.Release()
 		if err != nil {
 			t.Fatalf("attempt %d FinishFailed: %v", i, err)
 		}
+		if got := execStatus(t, db, currentExec); got != "failed" {
+			t.Fatalf("attempt %d execution status = %s, want failed", i, got)
+		}
 		wantRetry := i < 3
 		if willRetry != wantRetry {
 			t.Fatalf("attempt %d willRetry = %v, want %v", i, willRetry, wantRetry)
+		}
+		if willRetry {
+			if err := db.QueryRow("SELECT execution_id FROM migration_jobs WHERE id=$1", job.ID).Scan(&currentExec); err != nil {
+				t.Fatalf("attempt %d next execution: %v", i, err)
+			}
 		}
 	}
 	if got := jobStatus(t, db, job.ID); got != "failed" {
 		t.Fatalf("job status after 3 attempts = %s, want failed", got)
 	}
-	if got := execStatus(t, db, s.executionID); got != "failed" {
-		t.Fatalf("execution status after 3 attempts = %s, want failed", got)
+	if got := execStatus(t, db, currentExec); got != "failed" {
+		t.Fatalf("final execution status = %s, want failed", got)
+	}
+	var attemptRows int
+	if err := db.QueryRow("SELECT count(*) FROM migration_executions").Scan(&attemptRows); err != nil {
+		t.Fatalf("count attempts: %v", err)
+	}
+	if attemptRows != 3 {
+		t.Fatalf("execution rows = %d, want 3 recorded attempts", attemptRows)
 	}
 	var errMsg string
 	if err := db.QueryRow("SELECT error FROM migration_jobs WHERE id=$1", job.ID).Scan(&errMsg); err != nil {

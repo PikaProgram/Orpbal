@@ -221,6 +221,22 @@ func (h *Handler) AddGroupMember(c *gin.Context, id api.Id, userId api.UserId, p
 		h.fail(c, err, "begin membership change")
 		return
 	}
+	if role != groupmembership.RoleLeader {
+		// A group must have a designated leader. The first member of a
+		// leaderless group becomes leader even when a member role was
+		// requested, so a populated group can never be leaderless.
+		hasLeader, err := tx.GroupMembership.Query().
+			Where(groupmembership.GroupID(id), groupmembership.RoleEQ(groupmembership.RoleLeader)).
+			Exist(ctx)
+		if err != nil {
+			_ = tx.Rollback()
+			h.fail(c, err, "check group leader")
+			return
+		}
+		if !hasLeader {
+			role = groupmembership.RoleLeader
+		}
+	}
 	if role == groupmembership.RoleLeader {
 		if err := tx.GroupMembership.Update().
 			Where(
@@ -283,13 +299,61 @@ func (h *Handler) RemoveGroupMember(c *gin.Context, id api.Id, userId api.UserId
 		h.fail(c, err, "get user for membership removal")
 		return
 	}
-	if _, err := h.client.GroupMembership.Delete().
+	tx, err := h.client.Tx(ctx)
+	if err != nil {
+		h.fail(c, err, "begin membership removal")
+		return
+	}
+	membership, err := tx.GroupMembership.Query().
 		Where(groupmembership.GroupID(id), groupmembership.UserID(userId)).
-		Exec(ctx); err != nil {
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		_ = tx.Rollback()
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		_ = tx.Rollback()
+		h.fail(c, err, "load membership for removal")
+		return
+	}
+	if err := tx.GroupMembership.DeleteOneID(membership.ID).Exec(ctx); err != nil {
+		_ = tx.Rollback()
 		h.fail(c, err, "delete membership")
 		return
 	}
-	if err := h.sessions.RevokeUserSessions(ctx, userId); err != nil {
+	// Never leave a populated group without a designated leader: promote
+	// the oldest remaining member when the leader leaves.
+	promoted := 0
+	if membership.Role == groupmembership.RoleLeader {
+		next, err := tx.GroupMembership.Query().
+			Where(groupmembership.GroupID(id)).
+			Order(ent.Asc(groupmembership.FieldID)).
+			First(ctx)
+		if err == nil {
+			if err := tx.GroupMembership.UpdateOneID(next.ID).
+				SetRole(groupmembership.RoleLeader).
+				Exec(ctx); err != nil {
+				_ = tx.Rollback()
+				h.fail(c, err, "promote next leader")
+				return
+			}
+			promoted = next.UserID
+		} else if !ent.IsNotFound(err) {
+			_ = tx.Rollback()
+			h.fail(c, err, "find next leader")
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		h.fail(c, err, "commit membership removal")
+		return
+	}
+	revoke := []int{userId}
+	if promoted != 0 {
+		revoke = append(revoke, promoted)
+	}
+	if err := h.sessions.RevokeUsersSessions(ctx, revoke...); err != nil {
 		h.fail(c, err, "revoke removed member sessions")
 		return
 	}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -28,11 +29,25 @@ func (h *Handler) ExplainDatabaseQuery(c *gin.Context, id api.Id, _ api.ExplainD
 	if body.Analyze != nil {
 		analyze = *body.Analyze
 	}
+	h.activityLogger(c, "explain_start", int(id), body.Sql).
+		Info().Str("status", "running").Bool("analyze", analyze).Msg("explain started")
+	start := time.Now()
 	result, err := t.Explain(c.Request.Context(), body.Sql, analyze)
 	if err != nil {
+		h.activityLogger(c, "explain_rollback", int(id), body.Sql).
+			Error().Err(err).Str("status", "failed").Str("sqlstate", sqlStateOf(err)).
+			Int64("duration_ms", time.Since(start).Milliseconds()).Msg("explain failed")
 		writeError(c, http.StatusBadGateway, "target_unreachable", err.Error())
 		return
 	}
+	rows := 0
+	if result.Rows != nil {
+		rows = len(result.Rows)
+	}
+	h.activityLogger(c, "explain_result", int(id), body.Sql).
+		Info().Str("status", "success").Bool("analyze", analyze).
+		Int("rows", rows).Int("nodes", len(result.Nodes)).
+		Int64("duration_ms", time.Since(start).Milliseconds()).Msg("explain returned")
 	c.JSON(http.StatusOK, toAPIExplainResult(result))
 }
 

@@ -61,6 +61,20 @@ func (mjc *MigrationJobCreate) SetNillableAttempts(i *int) *MigrationJobCreate {
 	return mjc
 }
 
+// SetNextAttemptAt sets the "next_attempt_at" field.
+func (mjc *MigrationJobCreate) SetNextAttemptAt(t time.Time) *MigrationJobCreate {
+	mjc.mutation.SetNextAttemptAt(t)
+	return mjc
+}
+
+// SetNillableNextAttemptAt sets the "next_attempt_at" field if the given value is not nil.
+func (mjc *MigrationJobCreate) SetNillableNextAttemptAt(t *time.Time) *MigrationJobCreate {
+	if t != nil {
+		mjc.SetNextAttemptAt(*t)
+	}
+	return mjc
+}
+
 // SetTraceparent sets the "traceparent" field.
 func (mjc *MigrationJobCreate) SetTraceparent(s string) *MigrationJobCreate {
 	mjc.mutation.SetTraceparent(s)
@@ -369,6 +383,10 @@ func (mjc *MigrationJobCreate) createSpec() (*MigrationJob, *sqlgraph.CreateSpec
 	if value, ok := mjc.mutation.Attempts(); ok {
 		_spec.SetField(migrationjob.FieldAttempts, field.TypeInt, value)
 		_node.Attempts = value
+	}
+	if value, ok := mjc.mutation.NextAttemptAt(); ok {
+		_spec.SetField(migrationjob.FieldNextAttemptAt, field.TypeTime, value)
+		_node.NextAttemptAt = &value
 	}
 	if value, ok := mjc.mutation.Traceparent(); ok {
 		_spec.SetField(migrationjob.FieldTraceparent, field.TypeString, value)

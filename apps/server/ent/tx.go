@@ -24,6 +24,8 @@ type Tx struct {
 	Migration *MigrationClient
 	// MigrationApproval is the client for interacting with the MigrationApproval builders.
 	MigrationApproval *MigrationApprovalClient
+	// MigrationBatch is the client for interacting with the MigrationBatch builders.
+	MigrationBatch *MigrationBatchClient
 	// MigrationExecution is the client for interacting with the MigrationExecution builders.
 	MigrationExecution *MigrationExecutionClient
 	// MigrationJob is the client for interacting with the MigrationJob builders.
@@ -171,6 +173,7 @@ func (tx *Tx) init() {
 	tx.GroupMembership = NewGroupMembershipClient(tx.config)
 	tx.Migration = NewMigrationClient(tx.config)
 	tx.MigrationApproval = NewMigrationApprovalClient(tx.config)
+	tx.MigrationBatch = NewMigrationBatchClient(tx.config)
 	tx.MigrationExecution = NewMigrationExecutionClient(tx.config)
 	tx.MigrationJob = NewMigrationJobClient(tx.config)
 	tx.PlatformUser = NewPlatformUserClient(tx.config)

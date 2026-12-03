@@ -20,21 +20,32 @@ import (
 // (grantSetup leader flag). Only groups granted before submit appear here.
 func approveAll(env *testEnv, submitted *api.Migration, userCookie *http.Cookie, userCSRF string, leaderCookie *http.Cookie, leaderCSRF string) (jobID int) {
 	env.t.Helper()
+	pending := 0
+	for _, a := range submitted.Approvals {
+		if a.Status == "pending" {
+			pending++
+		}
+	}
 	cookie, csrf := userCookie, userCSRF
-	for i, a := range submitted.Approvals {
-		rec := env.do(http.MethodPost, fmt.Sprintf("/api/approvals/%d/approve", a.Id), nil, cookie, csrf)
-		if rec.Code != http.StatusOK {
-			env.t.Fatalf("approve %d status = %d, body = %s", a.Id, rec.Code, rec.Body.String())
+	seen := 0
+	for _, a := range submitted.Approvals {
+		if a.Status != "pending" {
+			continue
 		}
-		approved := decode[map[string]any](env.t, rec)
-		if raw, ok := approved["job_id"].(float64); ok {
-			return int(raw)
-		}
-		if i == 0 && len(submitted.Approvals) > 1 {
+		if seen == 1 && pending > 1 {
 			if leaderCookie == nil {
 				env.t.Fatalf("extra granting group needs an extra leader cookie")
 			}
 			cookie, csrf = leaderCookie, leaderCSRF
+		}
+		rec := env.do(http.MethodPost, fmt.Sprintf("/api/approvals/%d/approve", a.Id), nil, cookie, csrf)
+		if rec.Code != http.StatusOK {
+			env.t.Fatalf("approve %d status = %d, body = %s", a.Id, rec.Code, rec.Body.String())
+		}
+		seen++
+		approved := decode[map[string]any](env.t, rec)
+		if raw, ok := approved["job_id"].(float64); ok {
+			return int(raw)
 		}
 	}
 	env.t.Fatalf("full approval did not enqueue a job")
@@ -140,16 +151,14 @@ func TestRejectFlow(t *testing.T) {
 		t.Fatalf("after reject migration status = %v, want draft", rejected["status"])
 	}
 
-	// The never-run execution is gone; approval rows remain for audit with
-	// the rejected row carrying the comment.
-	execCount, err := env.client.MigrationExecution.Query().
-		Where(migrationexecution.ID(executionID)).
-		Count(context.Background())
+	// The never-run cycle is kept as audit history and cancelled; approval
+	// rows remain with the rejected row carrying the comment.
+	rejectedExec, err := env.client.MigrationExecution.Get(context.Background(), executionID)
 	if err != nil {
-		t.Fatalf("count executions: %v", err)
+		t.Fatalf("load rejected execution: %v", err)
 	}
-	if execCount != 0 {
-		t.Fatalf("rejected execution %d still exists", executionID)
+	if rejectedExec.Status != migrationexecution.StatusCancelled {
+		t.Fatalf("rejected execution status = %s, want cancelled", rejectedExec.Status)
 	}
 	approvalRows, err := env.client.MigrationApproval.Query().
 		Where(migrationapproval.MigrationID(submitted.Id)).
@@ -175,8 +184,8 @@ func TestRejectFlow(t *testing.T) {
 		t.Fatalf("approval %d missing from rows", approvalID)
 	}
 
-	// Resubmit creates a fresh pending_review up execution and new pending
-	// approval rows; the old rejected row is reused/reset per review cycle.
+	// Resubmit creates a fresh pending_review up execution and a new approval
+	// cycle while the prior rejected cycle stays in the audit trail.
 	rec = env.do(http.MethodPost, fmt.Sprintf("/api/databases/%d/migrations/%d/submit", connectionID, submitted.Id),
 		nil, userCookie, userCSRF)
 	if rec.Code != http.StatusOK {
@@ -186,17 +195,45 @@ func TestRejectFlow(t *testing.T) {
 	if resubmitted.Status != "pending_review" {
 		t.Fatalf("resubmitted status = %s, want pending_review", resubmitted.Status)
 	}
-	if len(resubmitted.Executions) != 1 || resubmitted.Executions[0].Kind != "up" ||
-		resubmitted.Executions[0].Id == executionID {
-		t.Fatalf("resubmitted executions = %+v, want one new up execution", resubmitted.Executions)
+	// The cancelled review-cycle execution stays in history; resubmit adds a
+	// new pending_review up execution.
+	if len(resubmitted.Executions) != 2 {
+		t.Fatalf("resubmitted executions = %+v, want old cancelled + new pending", resubmitted.Executions)
 	}
-	if len(resubmitted.Approvals) != len(approvalRows) {
-		t.Fatalf("resubmitted approvals = %d, want %d", len(resubmitted.Approvals), len(approvalRows))
-	}
-	for _, a := range resubmitted.Approvals {
-		if a.Status != "pending" {
-			t.Fatalf("resubmitted approval %d status = %s, want pending", a.Id, a.Status)
+	var newPending bool
+	var oldCancelled bool
+	for _, e := range resubmitted.Executions {
+		if e.Id == executionID && e.Status == "cancelled" {
+			oldCancelled = true
 		}
+		if e.Id != executionID && e.Kind == "up" && e.Status == "pending_review" {
+			newPending = true
+		}
+	}
+	if !newPending || !oldCancelled {
+		t.Fatalf("resubmitted executions = %+v, want old cancelled + new pending up", resubmitted.Executions)
+	}
+	if len(resubmitted.Approvals) != len(approvalRows)*2 {
+		t.Fatalf("resubmitted approvals = %d, want %d (old cycle + new cycle)",
+			len(resubmitted.Approvals), len(approvalRows)*2)
+	}
+	pending := 0
+	keptRejected := false
+	for _, a := range resubmitted.Approvals {
+		switch a.Status {
+		case "pending":
+			pending++
+		case "rejected":
+			if a.Id == approvalID && a.Comment != nil && *a.Comment == comment {
+				keptRejected = true
+			}
+		}
+	}
+	if pending != len(approvalRows) {
+		t.Fatalf("resubmitted pending approvals = %d, want %d", pending, len(approvalRows))
+	}
+	if !keptRejected {
+		t.Fatalf("old rejected approval %d was not preserved in history", approvalID)
 	}
 }
 

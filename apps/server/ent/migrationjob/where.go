@@ -70,6 +70,11 @@ func Attempts(v int) predicate.MigrationJob {
 	return predicate.MigrationJob(sql.FieldEQ(FieldAttempts, v))
 }
 
+// NextAttemptAt applies equality check predicate on the "next_attempt_at" field. It's identical to NextAttemptAtEQ.
+func NextAttemptAt(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldEQ(FieldNextAttemptAt, v))
+}
+
 // Traceparent applies equality check predicate on the "traceparent" field. It's identical to TraceparentEQ.
 func Traceparent(v string) predicate.MigrationJob {
 	return predicate.MigrationJob(sql.FieldEQ(FieldTraceparent, v))
@@ -248,6 +253,56 @@ func AttemptsLT(v int) predicate.MigrationJob {
 // AttemptsLTE applies the LTE predicate on the "attempts" field.
 func AttemptsLTE(v int) predicate.MigrationJob {
 	return predicate.MigrationJob(sql.FieldLTE(FieldAttempts, v))
+}
+
+// NextAttemptAtEQ applies the EQ predicate on the "next_attempt_at" field.
+func NextAttemptAtEQ(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldEQ(FieldNextAttemptAt, v))
+}
+
+// NextAttemptAtNEQ applies the NEQ predicate on the "next_attempt_at" field.
+func NextAttemptAtNEQ(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldNEQ(FieldNextAttemptAt, v))
+}
+
+// NextAttemptAtIn applies the In predicate on the "next_attempt_at" field.
+func NextAttemptAtIn(vs ...time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldIn(FieldNextAttemptAt, vs...))
+}
+
+// NextAttemptAtNotIn applies the NotIn predicate on the "next_attempt_at" field.
+func NextAttemptAtNotIn(vs ...time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldNotIn(FieldNextAttemptAt, vs...))
+}
+
+// NextAttemptAtGT applies the GT predicate on the "next_attempt_at" field.
+func NextAttemptAtGT(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldGT(FieldNextAttemptAt, v))
+}
+
+// NextAttemptAtGTE applies the GTE predicate on the "next_attempt_at" field.
+func NextAttemptAtGTE(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldGTE(FieldNextAttemptAt, v))
+}
+
+// NextAttemptAtLT applies the LT predicate on the "next_attempt_at" field.
+func NextAttemptAtLT(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldLT(FieldNextAttemptAt, v))
+}
+
+// NextAttemptAtLTE applies the LTE predicate on the "next_attempt_at" field.
+func NextAttemptAtLTE(v time.Time) predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldLTE(FieldNextAttemptAt, v))
+}
+
+// NextAttemptAtIsNil applies the IsNil predicate on the "next_attempt_at" field.
+func NextAttemptAtIsNil() predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldIsNull(FieldNextAttemptAt))
+}
+
+// NextAttemptAtNotNil applies the NotNil predicate on the "next_attempt_at" field.
+func NextAttemptAtNotNil() predicate.MigrationJob {
+	return predicate.MigrationJob(sql.FieldNotNull(FieldNextAttemptAt))
 }
 
 // TraceparentEQ applies the EQ predicate on the "traceparent" field.

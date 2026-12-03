@@ -9,6 +9,7 @@ import (
 	"Orpbal/internal/api"
 	"Orpbal/internal/auth"
 	"Orpbal/internal/security/password"
+	"Orpbal/internal/tracing"
 )
 
 // Login verifies credentials and creates a session.
@@ -24,11 +25,16 @@ func (h *Handler) Login(c *gin.Context) {
 	}
 
 	oldToken, _ := c.Cookie(auth.CookieName)
+	log := tracing.TraceLogger(h.logger, c.Request.Context())
 	session, err := h.sessions.Login(c.Request.Context(), username, req.Password, oldToken)
 	if err != nil {
+		log.Warn().Str("event", "login_failed").Str("actor", username).
+			Str("status", "failed").Msg("login failed")
 		h.fail(c, err, "login")
 		return
 	}
+	log.Info().Str("event", "login_success").Str("actor", username).
+		Int("user_id", session.User.ID).Str("status", "success").Msg("login succeeded")
 
 	auth.SetSessionCookie(c, session.RawToken, session.Row.AbsoluteExpiresAt, h.secure)
 	c.JSON(http.StatusOK, api.Session{
@@ -48,6 +54,9 @@ func (h *Handler) Logout(c *gin.Context, _ api.LogoutParams) {
 		h.fail(c, err, "logout")
 		return
 	}
+	log := tracing.TraceLogger(h.logger, c.Request.Context())
+	log.Info().Str("event", "logout").Int("session_id", session.ID).
+		Str("status", "success").Msg("user logged out")
 	auth.ClearSessionCookie(c, h.secure)
 	c.Status(http.StatusNoContent)
 }
@@ -92,6 +101,9 @@ func (h *Handler) ChangePassword(c *gin.Context, _ api.ChangePasswordParams) {
 		return
 	}
 
+	log := tracing.TraceLogger(h.logger, c.Request.Context())
+	log.Info().Str("event", "password_changed").Int("user_id", user.ID).
+		Str("status", "success").Msg("password changed")
 	auth.SetSessionCookie(c, rawToken, session.AbsoluteExpiresAt, h.secure)
 	c.Status(http.StatusNoContent)
 }

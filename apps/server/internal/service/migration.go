@@ -13,6 +13,7 @@ import (
 	"Orpbal/ent/groupmembership"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/internal/tracing"
@@ -224,13 +225,21 @@ type ExecutionCandidate struct {
 	Kind                migrationexecution.Kind
 	RevertedExecutionID *int
 	SQLDownExecuted     string
+	// Batch checkpoint carried from the previous attempt so a user-triggered
+	// forward/retry resumes instead of restarting the walk.
+	BatchCursor *int64
+	BatchesDone int
+	RowsDone    int64
+	// ContinueFrom copies the committed batch scope of a prior attempt onto
+	// the new execution so the eventual compensation sees every range.
+	ContinueFrom *int
 }
 
 // CreateExecutionWithApprovals runs inside a tx: one execution plus approval
 // rows for every group with any grant on the connection, migration flips to
 // pending_review. Returns a sentinel when some group has no leader.
 func CreateExecutionWithApprovals(ctx context.Context, tx *ent.Tx, userID, connectionID, migrationID int, cand ExecutionCandidate) error {
-	if _, err := tx.MigrationExecution.Create().
+	exec, err := tx.MigrationExecution.Create().
 		SetMigrationID(migrationID).
 		SetConnectionID(connectionID).
 		SetKind(cand.Kind).
@@ -238,8 +247,31 @@ func CreateExecutionWithApprovals(ctx context.Context, tx *ent.Tx, userID, conne
 		SetActorID(userID).
 		SetNillableRevertedExecutionID(cand.RevertedExecutionID).
 		SetSQLDownExecuted(cand.SQLDownExecuted).
-		Save(ctx); err != nil {
+		SetNillableBatchCursor(cand.BatchCursor).
+		SetBatchesDone(cand.BatchesDone).
+		SetRowsDone(cand.RowsDone).
+		Save(ctx)
+	if err != nil {
 		return err
+	}
+	if cand.ContinueFrom != nil {
+		prior, err := tx.MigrationBatch.Query().
+			Where(migrationbatch.ExecutionID(*cand.ContinueFrom)).
+			All(ctx)
+		if err != nil {
+			return err
+		}
+		for _, batch := range prior {
+			if _, err := tx.MigrationBatch.Create().
+				SetExecutionID(exec.ID).
+				SetBatchIndex(batch.BatchIndex).
+				SetLowerBound(batch.LowerBound).
+				SetUpperBound(batch.UpperBound).
+				SetRowsAffected(batch.RowsAffected).
+				Save(ctx); err != nil && !ent.IsConstraintError(err) {
+				return err
+			}
+		}
 	}
 	grants, err := tx.DatabaseGrant.Query().
 		Where(databasegrant.ConnectionID(connectionID)).
@@ -247,13 +279,9 @@ func CreateExecutionWithApprovals(ctx context.Context, tx *ent.Tx, userID, conne
 	if err != nil {
 		return err
 	}
-	// A new review cycle (rollback/forward/retry) reuses this migration's
-	// approval rows: reset them to pending instead of inserting duplicates.
-	if _, err := tx.MigrationApproval.Delete().
-		Where(migrationapproval.MigrationID(migrationID)).
-		Exec(ctx); err != nil {
-		return err
-	}
+	// Each review cycle writes its own approval rows (linked to the cycle's
+	// execution). Prior approvals are never deleted, preserving the audit
+	// trail across submit/rollback/forward/resubmit.
 	seen := map[int]bool{}
 	for _, g := range grants {
 		if seen[g.GroupID] {
@@ -269,6 +297,7 @@ func CreateExecutionWithApprovals(ctx context.Context, tx *ent.Tx, userID, conne
 		}
 		if _, err := tx.MigrationApproval.Create().
 			SetMigrationID(migrationID).
+			SetExecutionID(exec.ID).
 			SetGroupID(g.GroupID).
 			SetLeaderID(leader).
 			SetStatus(migrationapproval.StatusPending).
@@ -428,7 +457,7 @@ func RequestForward(ctx context.Context, client *ent.Client, userID, connectionI
 	if err != nil {
 		return nil, err
 	}
-	kind, err := forwardKind(ctx, client, entry)
+	candidate, err := forwardCandidate(ctx, client, entry)
 	if err != nil {
 		return nil, err
 	}
@@ -436,7 +465,7 @@ func RequestForward(ctx context.Context, client *ent.Client, userID, connectionI
 	if err != nil {
 		return nil, err
 	}
-	err = CreateExecutionWithApprovals(ctx, tx, userID, connectionID, migrationID, ExecutionCandidate{Kind: kind})
+	err = CreateExecutionWithApprovals(ctx, tx, userID, connectionID, migrationID, candidate)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, err
@@ -452,62 +481,117 @@ func RequestForward(ctx context.Context, client *ent.Client, userID, connectionI
 	return updated, nil
 }
 
-func forwardKind(ctx context.Context, client *ent.Client, entry *ent.Migration) (migrationexecution.Kind, error) {
+func forwardCandidate(ctx context.Context, client *ent.Client, entry *ent.Migration) (ExecutionCandidate, error) {
 	last, err := client.MigrationExecution.Query().
 		Where(migrationexecution.MigrationID(entry.ID)).
 		Order(ent.Desc(migrationexecution.FieldCreatedAt)).
 		First(ctx)
 	if ent.IsNotFound(err) {
-		return "", fmt.Errorf("%w: migration has no executions to forward", ErrConflict)
+		return ExecutionCandidate{}, fmt.Errorf("%w: migration has no executions to forward", ErrConflict)
 	}
 	if err != nil {
-		return "", err
+		return ExecutionCandidate{}, err
 	}
 	switch {
 	case entry.Status == migration.StatusFailed || entry.Status == migration.StatusPartial:
 		if last.Status != migrationexecution.StatusFailed && last.Status != migrationexecution.StatusPartial {
-			return "", fmt.Errorf("%w: forward is only valid after a rollback", ErrConflict)
+			return ExecutionCandidate{}, fmt.Errorf("%w: forward is only valid after a rollback", ErrConflict)
 		}
-		return migrationexecution.KindRetry, nil
+		cand := ExecutionCandidate{
+			Kind:         migrationexecution.KindRetry,
+			BatchCursor:  last.BatchCursor,
+			BatchesDone:  last.BatchesDone,
+			RowsDone:     last.RowsDone,
+			ContinueFrom: &last.ID,
+		}
+		// A partial compensation resumes compensation, not the forward run.
+		if last.Kind == migrationexecution.KindBatchRevert {
+			if last.RevertedExecutionID == nil {
+				return ExecutionCandidate{}, fmt.Errorf("%w: compensation has no reverted execution", ErrConflict)
+			}
+			cand.Kind = migrationexecution.KindBatchRevert
+			cand.RevertedExecutionID = last.RevertedExecutionID
+			cand.SQLDownExecuted = last.SQLDownExecuted
+		}
+		return cand, nil
 	case last.Kind == migrationexecution.KindRollback && last.Status == migrationexecution.StatusSuccess:
-		return migrationexecution.KindForward, nil
+		return ExecutionCandidate{Kind: migrationexecution.KindForward}, nil
+	case last.Kind == migrationexecution.KindBatchRevert && last.Status == migrationexecution.StatusSuccess:
+		// Full compensation also leaves the migration inactive; forward
+		// re-applies the original up SQL as a new linear execution.
+		return ExecutionCandidate{Kind: migrationexecution.KindForward}, nil
 	default:
-		return "", fmt.Errorf("%w: forward is only valid after a successful rollback", ErrConflict)
+		return ExecutionCandidate{}, fmt.Errorf("%w: forward is only valid after a successful rollback", ErrConflict)
 	}
 }
 
-// RequestBatchRevert queues compensation for one partial batch execution.
+// RequestBatchRevert queues reverse-order compensation for one partial batch
+// run. It accepts either the original partial up execution or a prior partial
+// compensation execution (which resumes from the stored batch scope).
 func RequestBatchRevert(ctx context.Context, client *ent.Client, userID, connectionID, migrationID int, executionID int, sqlDown string, template *string) (*ent.Migration, error) {
-	if strings.TrimSpace(sqlDown) == "" && (template == nil || strings.TrimSpace(*template) == "") {
-		return nil, fmt.Errorf("%w: sql_down or template is required", ErrValidation)
-	}
 	entry, err := LoadMigration(ctx, client, connectionID, migrationID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := client.MigrationExecution.Query().
-		Where(
-			migrationexecution.ID(executionID),
-			migrationexecution.MigrationID(entry.ID),
-			migrationexecution.KindEQ(migrationexecution.KindUp),
-			migrationexecution.StatusEQ(migrationexecution.StatusPartial),
-		).
-		Only(ctx); ent.IsNotFound(err) {
-		return nil, fmt.Errorf("%w: execution is not a partial batch run of this migration", ErrConflict)
-	} else if err != nil {
+	if entry.BatchSize <= 0 || strings.TrimSpace(entry.BatchTable) == "" {
+		return nil, fmt.Errorf("%w: migration is not a batch migration", ErrConflict)
+	}
+	exec, err := client.MigrationExecution.Query().
+		Where(migrationexecution.ID(executionID), migrationexecution.MigrationID(entry.ID)).
+		Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, fmt.Errorf("%w: execution does not belong to this migration", ErrConflict)
+	}
+	if err != nil {
 		return nil, err
 	}
+
+	originalID := exec.ID
+	original, err := exec, error(nil)
+	if exec.Kind == migrationexecution.KindBatchRevert {
+		if exec.RevertedExecutionID == nil || exec.Status != migrationexecution.StatusPartial {
+			return nil, fmt.Errorf("%w: only a partial compensation can be resumed", ErrConflict)
+		}
+		originalID = *exec.RevertedExecutionID
+		original, err = client.MigrationExecution.Get(ctx, originalID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	batchRun := original.Kind == migrationexecution.KindUp ||
+		original.Kind == migrationexecution.KindForward ||
+		original.Kind == migrationexecution.KindRetry
+	if !batchRun || original.Status != migrationexecution.StatusPartial {
+		return nil, fmt.Errorf("%w: execution is not a partial batch run of this migration", ErrConflict)
+	}
+
 	compensation := sqlDown
 	if template != nil && strings.TrimSpace(*template) != "" {
 		compensation = *template
 	}
+	if strings.TrimSpace(compensation) == "" {
+		compensation = entry.SQLDown
+	}
+	if strings.TrimSpace(compensation) == "" {
+		return nil, fmt.Errorf("%w: sql_down or template is required", ErrValidation)
+	}
+	// Reverse-order per-batch compensation needs a range-scoped statement.
+	// Without scope the safe path is a new repair migration.
+	if !strings.Contains(compensation, "{{last_id}}") && !strings.Contains(compensation, "{{upper_id}}") {
+		return nil, fmt.Errorf("%w: compensation SQL must be range-scoped ({{last_id}}/{{upper_id}}); create a repair migration instead", ErrValidation)
+	}
+
 	tx, err := client.Tx(ctx)
 	if err != nil {
 		return nil, err
 	}
 	err = CreateExecutionWithApprovals(ctx, tx, userID, connectionID, migrationID, ExecutionCandidate{
-		Kind:            migrationexecution.KindBatchRevert,
-		SQLDownExecuted: compensation,
+		Kind:                migrationexecution.KindBatchRevert,
+		RevertedExecutionID: &originalID,
+		SQLDownExecuted:     compensation,
+		BatchCursor:         exec.BatchCursor,
+		BatchesDone:         exec.BatchesDone,
+		RowsDone:            exec.RowsDone,
 	})
 	if err != nil {
 		_ = tx.Rollback()
@@ -560,13 +644,21 @@ func Approve(ctx context.Context, client *ent.Client, userID, approvalID int) (*
 		_ = tx.Rollback()
 		return nil, nil, nil, err
 	}
-	exec, err := pendingExecution(ctx, tx.Client(), approval.MigrationID)
+	exec, err := tx.MigrationExecution.Query().
+		Where(
+			migrationexecution.ID(approval.ExecutionID),
+			migrationexecution.StatusEQ(migrationexecution.StatusPendingReview),
+		).
+		Only(ctx)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, nil, nil, err
 	}
 	remaining, err := tx.MigrationApproval.Query().
-		Where(migrationapproval.MigrationID(approval.MigrationID), migrationapproval.StatusEQ(migrationapproval.StatusPending)).
+		Where(
+			migrationapproval.ExecutionID(approval.ExecutionID),
+			migrationapproval.StatusEQ(migrationapproval.StatusPending),
+		).
 		Count(ctx)
 	if err != nil {
 		_ = tx.Rollback()
@@ -591,6 +683,9 @@ func Approve(ctx context.Context, client *ent.Client, userID, approvalID int) (*
 			SetExecutionID(exec.ID).
 			SetConnectionID(entry.ConnectionID).
 			SetStatus(migrationjob.StatusQueued).
+			SetNillableBatchCursor(exec.BatchCursor).
+			SetBatchesDone(exec.BatchesDone).
+			SetRowsDone(exec.RowsDone).
 			SetTraceparent(tracing.W3CTraceparent(ctx)).
 			Save(ctx)
 		if err != nil {
@@ -614,8 +709,8 @@ func Approve(ctx context.Context, client *ent.Client, userID, approvalID int) (*
 	return entry, exec, job, nil
 }
 
-// Reject turns one approval down: the migration goes back to draft and the
-// never-run execution is deleted. Approval rows remain for audit.
+// Reject turns one approval down: the migration goes back to draft, the
+// never-run execution is cancelled, and every approval row stays for audit.
 func Reject(ctx context.Context, client *ent.Client, userID, approvalID int, comment *string) (*ent.Migration, error) {
 	approval, err := client.MigrationApproval.Query().
 		Where(migrationapproval.ID(approvalID)).
@@ -651,12 +746,28 @@ func Reject(ctx context.Context, client *ent.Client, userID, approvalID int, com
 		_ = tx.Rollback()
 		return nil, err
 	}
-	exec, err := pendingExecution(ctx, tx.Client(), approval.MigrationID)
-	if err != nil {
+	// The whole review cycle is rejected: close sibling pending rows so they
+	// cannot linger as actionable approvals after the migration returns to
+	// draft. The rows themselves stay as audit history.
+	if err := tx.MigrationApproval.Update().
+		Where(
+			migrationapproval.ExecutionID(approval.ExecutionID),
+			migrationapproval.StatusEQ(migrationapproval.StatusPending),
+		).
+		SetStatus(migrationapproval.StatusRejected).
+		SetDecidedByID(userID).
+		SetDecidedAt(now).
+		Exec(ctx); err != nil {
 		_ = tx.Rollback()
 		return nil, err
 	}
-	if err := tx.MigrationExecution.DeleteOneID(exec.ID).Exec(ctx); err != nil {
+	// Keep the rejected review cycle (and its approval rows) as audit
+	// history; the never-run execution is cancelled rather than deleted.
+	if _, err := tx.MigrationExecution.UpdateOneID(approval.ExecutionID).
+		Where(migrationexecution.StatusEQ(migrationexecution.StatusPendingReview)).
+		SetStatus(migrationexecution.StatusCancelled).
+		SetFinishedAt(now).
+		Save(ctx); err != nil && !ent.IsNotFound(err) {
 		_ = tx.Rollback()
 		return nil, err
 	}
@@ -673,17 +784,6 @@ func Reject(ctx context.Context, client *ent.Client, userID, approvalID int, com
 		return nil, err
 	}
 	return updated, nil
-}
-
-// pendingExecution loads the migration's single pending_review execution.
-func pendingExecution(ctx context.Context, client *ent.Client, migrationID int) (*ent.MigrationExecution, error) {
-	return client.MigrationExecution.Query().
-		Where(
-			migrationexecution.MigrationID(migrationID),
-			migrationexecution.StatusEQ(migrationexecution.StatusPendingReview),
-		).
-		Order(ent.Desc(migrationexecution.FieldCreatedAt)).
-		First(ctx)
 }
 
 // MyApprovals lists approvals the caller can act on or has decided: current

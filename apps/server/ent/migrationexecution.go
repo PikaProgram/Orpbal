@@ -65,9 +65,13 @@ type MigrationExecutionEdges struct {
 	Jobs []*MigrationJob `json:"jobs,omitempty"`
 	// Snapshots holds the value of the snapshots edge.
 	Snapshots []*SchemaSnapshot `json:"snapshots,omitempty"`
+	// Approvals holds the value of the approvals edge.
+	Approvals []*MigrationApproval `json:"approvals,omitempty"`
+	// Batches holds the value of the batches edge.
+	Batches []*MigrationBatch `json:"batches,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [5]bool
+	loadedTypes [7]bool
 }
 
 // MigrationOrErr returns the Migration value or an error if the edge
@@ -119,6 +123,24 @@ func (e MigrationExecutionEdges) SnapshotsOrErr() ([]*SchemaSnapshot, error) {
 		return e.Snapshots, nil
 	}
 	return nil, &NotLoadedError{edge: "snapshots"}
+}
+
+// ApprovalsOrErr returns the Approvals value or an error if the edge
+// was not loaded in eager-loading.
+func (e MigrationExecutionEdges) ApprovalsOrErr() ([]*MigrationApproval, error) {
+	if e.loadedTypes[5] {
+		return e.Approvals, nil
+	}
+	return nil, &NotLoadedError{edge: "approvals"}
+}
+
+// BatchesOrErr returns the Batches value or an error if the edge
+// was not loaded in eager-loading.
+func (e MigrationExecutionEdges) BatchesOrErr() ([]*MigrationBatch, error) {
+	if e.loadedTypes[6] {
+		return e.Batches, nil
+	}
+	return nil, &NotLoadedError{edge: "batches"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -276,6 +298,16 @@ func (me *MigrationExecution) QueryJobs() *MigrationJobQuery {
 // QuerySnapshots queries the "snapshots" edge of the MigrationExecution entity.
 func (me *MigrationExecution) QuerySnapshots() *SchemaSnapshotQuery {
 	return NewMigrationExecutionClient(me.config).QuerySnapshots(me)
+}
+
+// QueryApprovals queries the "approvals" edge of the MigrationExecution entity.
+func (me *MigrationExecution) QueryApprovals() *MigrationApprovalQuery {
+	return NewMigrationExecutionClient(me.config).QueryApprovals(me)
+}
+
+// QueryBatches queries the "batches" edge of the MigrationExecution entity.
+func (me *MigrationExecution) QueryBatches() *MigrationBatchQuery {
+	return NewMigrationExecutionClient(me.config).QueryBatches(me)
 }
 
 // Update returns a builder for updating this MigrationExecution.

@@ -27,6 +27,10 @@ func (MigrationJob) Fields() []ent.Field {
 			Default("queued"),
 		field.Int("attempts").
 			Default(0),
+		field.Time("next_attempt_at").
+			Optional().
+			Nillable().
+			Comment("Earliest retry time after a transient failure (bounded backoff)"),
 		field.String("traceparent").
 			Optional().
 			Comment("W3C trace context passed from API to worker"),

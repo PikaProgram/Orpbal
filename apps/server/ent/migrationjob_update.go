@@ -99,6 +99,26 @@ func (mju *MigrationJobUpdate) AddAttempts(i int) *MigrationJobUpdate {
 	return mju
 }
 
+// SetNextAttemptAt sets the "next_attempt_at" field.
+func (mju *MigrationJobUpdate) SetNextAttemptAt(t time.Time) *MigrationJobUpdate {
+	mju.mutation.SetNextAttemptAt(t)
+	return mju
+}
+
+// SetNillableNextAttemptAt sets the "next_attempt_at" field if the given value is not nil.
+func (mju *MigrationJobUpdate) SetNillableNextAttemptAt(t *time.Time) *MigrationJobUpdate {
+	if t != nil {
+		mju.SetNextAttemptAt(*t)
+	}
+	return mju
+}
+
+// ClearNextAttemptAt clears the value of the "next_attempt_at" field.
+func (mju *MigrationJobUpdate) ClearNextAttemptAt() *MigrationJobUpdate {
+	mju.mutation.ClearNextAttemptAt()
+	return mju
+}
+
 // SetTraceparent sets the "traceparent" field.
 func (mju *MigrationJobUpdate) SetTraceparent(s string) *MigrationJobUpdate {
 	mju.mutation.SetTraceparent(s)
@@ -421,6 +441,12 @@ func (mju *MigrationJobUpdate) sqlSave(ctx context.Context) (n int, err error) {
 	if value, ok := mju.mutation.AddedAttempts(); ok {
 		_spec.AddField(migrationjob.FieldAttempts, field.TypeInt, value)
 	}
+	if value, ok := mju.mutation.NextAttemptAt(); ok {
+		_spec.SetField(migrationjob.FieldNextAttemptAt, field.TypeTime, value)
+	}
+	if mju.mutation.NextAttemptAtCleared() {
+		_spec.ClearField(migrationjob.FieldNextAttemptAt, field.TypeTime)
+	}
 	if value, ok := mju.mutation.Traceparent(); ok {
 		_spec.SetField(migrationjob.FieldTraceparent, field.TypeString, value)
 	}
@@ -606,6 +632,26 @@ func (mjuo *MigrationJobUpdateOne) SetNillableAttempts(i *int) *MigrationJobUpda
 // AddAttempts adds i to the "attempts" field.
 func (mjuo *MigrationJobUpdateOne) AddAttempts(i int) *MigrationJobUpdateOne {
 	mjuo.mutation.AddAttempts(i)
+	return mjuo
+}
+
+// SetNextAttemptAt sets the "next_attempt_at" field.
+func (mjuo *MigrationJobUpdateOne) SetNextAttemptAt(t time.Time) *MigrationJobUpdateOne {
+	mjuo.mutation.SetNextAttemptAt(t)
+	return mjuo
+}
+
+// SetNillableNextAttemptAt sets the "next_attempt_at" field if the given value is not nil.
+func (mjuo *MigrationJobUpdateOne) SetNillableNextAttemptAt(t *time.Time) *MigrationJobUpdateOne {
+	if t != nil {
+		mjuo.SetNextAttemptAt(*t)
+	}
+	return mjuo
+}
+
+// ClearNextAttemptAt clears the value of the "next_attempt_at" field.
+func (mjuo *MigrationJobUpdateOne) ClearNextAttemptAt() *MigrationJobUpdateOne {
+	mjuo.mutation.ClearNextAttemptAt()
 	return mjuo
 }
 
@@ -960,6 +1006,12 @@ func (mjuo *MigrationJobUpdateOne) sqlSave(ctx context.Context) (_node *Migratio
 	}
 	if value, ok := mjuo.mutation.AddedAttempts(); ok {
 		_spec.AddField(migrationjob.FieldAttempts, field.TypeInt, value)
+	}
+	if value, ok := mjuo.mutation.NextAttemptAt(); ok {
+		_spec.SetField(migrationjob.FieldNextAttemptAt, field.TypeTime, value)
+	}
+	if mjuo.mutation.NextAttemptAtCleared() {
+		_spec.ClearField(migrationjob.FieldNextAttemptAt, field.TypeTime)
 	}
 	if value, ok := mjuo.mutation.Traceparent(); ok {
 		_spec.SetField(migrationjob.FieldTraceparent, field.TypeString, value)

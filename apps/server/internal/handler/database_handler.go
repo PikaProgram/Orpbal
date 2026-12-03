@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -18,11 +19,22 @@ func (h *Handler) GetDatabaseSchema(c *gin.Context, id api.Id) {
 	if !ok {
 		return
 	}
+	start := time.Now()
 	schema, err := t.IntrospectSchema(c.Request.Context())
 	if err != nil {
+		h.activityLogger(c, "schema_introspection", int(id), "").
+			Error().Err(err).Str("status", "failed").Str("sqlstate", sqlStateOf(err)).
+			Int64("duration_ms", time.Since(start).Milliseconds()).Msg("schema introspection failed")
 		writeError(c, http.StatusBadGateway, "target_unreachable", err.Error())
 		return
 	}
+	tables := 0
+	for _, entry := range schema.Schemas {
+		tables += len(entry.Tables)
+	}
+	h.activityLogger(c, "schema_introspection", int(id), "").
+		Info().Str("status", "success").Int("tables", tables).
+		Int64("duration_ms", time.Since(start).Milliseconds()).Msg("schema introspected")
 	c.JSON(http.StatusOK, schema)
 }
 
@@ -60,6 +72,10 @@ func (h *Handler) ExecuteDatabaseQuery(c *gin.Context, id api.Id, params api.Exe
 	if body.Offset != nil && *body.Offset > 0 {
 		offset = *body.Offset
 	}
+	h.activityLogger(c, "query_start", int(id), body.Sql).
+		Info().Str("status", "running").Int("limit", limit).Int("offset", offset).
+		Msg("read-only query started")
+	start := time.Now()
 	columns, rows, err := t.Query(c.Request.Context(), body.Sql, limit+offset)
 	if err == nil && offset > 0 {
 		if offset >= len(rows) {
@@ -69,9 +85,15 @@ func (h *Handler) ExecuteDatabaseQuery(c *gin.Context, id api.Id, params api.Exe
 		}
 	}
 	if err != nil {
+		h.activityLogger(c, "query_rollback", int(id), body.Sql).
+			Error().Err(err).Str("status", "failed").Str("sqlstate", sqlStateOf(err)).
+			Int64("duration_ms", time.Since(start).Milliseconds()).Msg("read-only query failed")
 		writeError(c, http.StatusBadGateway, "target_unreachable", err.Error())
 		return
 	}
+	h.activityLogger(c, "query_result", int(id), body.Sql).
+		Info().Str("status", "success").Int("rows", len(rows)).Int("columns", len(columns)).
+		Int64("duration_ms", time.Since(start).Milliseconds()).Msg("read-only query returned")
 	result := api.QueryResult{Columns: columns, Rows: make([]*[]any, 0, len(rows))}
 	for _, row := range rows {
 		values := make([]any, 0, len(row))

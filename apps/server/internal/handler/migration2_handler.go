@@ -56,7 +56,10 @@ func hiddenByRollback(entries []*ent.Migration) map[int]bool {
 	}
 	rollbackOf := map[int]int{} // up/forward execution id -> rollback id
 	for _, e := range executions {
-		if e.Kind == migrationexecution.KindRollback && e.Status == migrationexecution.StatusSuccess && e.RevertedExecutionID != nil {
+		// A successful rollback or full batch compensation cancels the
+		// execution it reverted; hide that pair by execution ID.
+		if (e.Kind == migrationexecution.KindRollback || e.Kind == migrationexecution.KindBatchRevert) &&
+			e.Status == migrationexecution.StatusSuccess && e.RevertedExecutionID != nil {
 			rollbackOf[*e.RevertedExecutionID] = e.ID
 		}
 	}
@@ -116,6 +119,14 @@ func (h *Handler) SubmitMigration(c *gin.Context, id api.Id, migrationId int, pa
 	}
 	user := h.currentUser(c)
 	entry, err := service.Submit(c.Request.Context(), h.client, user.ID, int(id), migrationId)
+	log := h.lifecycleLogger(c, "migration_submit")
+	if err != nil {
+		log.Warn().Err(err).Int("migration_id", migrationId).Int("database_id", int(id)).
+			Str("status", "failed").Msg("migration submit failed")
+	} else {
+		log.Info().Int("migration_id", entry.ID).Int("database_id", int(id)).
+			Int("version", entry.Version).Str("status", string(entry.Status)).Msg("migration submitted for review")
+	}
 	h.writeMigrationResult(c, entry, err, http.StatusOK)
 }
 
@@ -126,6 +137,13 @@ func (h *Handler) RequestRollback(c *gin.Context, id api.Id, migrationId int, pa
 	}
 	user := h.currentUser(c)
 	entry, err := service.RequestRollback(c.Request.Context(), h.client, user.ID, int(id), migrationId)
+	log := h.lifecycleLogger(c, "migration_rollback_request")
+	if err != nil {
+		log.Warn().Err(err).Int("migration_id", migrationId).Str("status", "failed").Msg("rollback request failed")
+	} else {
+		log.Info().Int("migration_id", entry.ID).Int("version", entry.Version).
+			Str("status", string(entry.Status)).Msg("rollback requested")
+	}
 	h.writeMigrationResult(c, entry, err, http.StatusOK)
 }
 
@@ -136,6 +154,13 @@ func (h *Handler) RequestForward(c *gin.Context, id api.Id, migrationId int, par
 	}
 	user := h.currentUser(c)
 	entry, err := service.RequestForward(c.Request.Context(), h.client, user.ID, int(id), migrationId)
+	log := h.lifecycleLogger(c, "migration_forward_request")
+	if err != nil {
+		log.Warn().Err(err).Int("migration_id", migrationId).Str("status", "failed").Msg("forward request failed")
+	} else {
+		log.Info().Int("migration_id", entry.ID).Int("version", entry.Version).
+			Str("status", string(entry.Status)).Msg("forward/retry requested")
+	}
 	h.writeMigrationResult(c, entry, err, http.StatusOK)
 }
 
@@ -150,6 +175,14 @@ func (h *Handler) RequestBatchRevert(c *gin.Context, id api.Id, migrationId int,
 	}
 	user := h.currentUser(c)
 	entry, err := service.RequestBatchRevert(c.Request.Context(), h.client, user.ID, int(id), migrationId, body.ExecutionId, body.SqlDown, body.Template)
+	log := h.lifecycleLogger(c, "migration_batch_revert_request")
+	if err != nil {
+		log.Warn().Err(err).Int("migration_id", migrationId).Int("execution_id", body.ExecutionId).
+			Str("status", "failed").Msg("batch compensation request failed")
+	} else {
+		log.Info().Int("migration_id", entry.ID).Int("execution_id", body.ExecutionId).
+			Int("version", entry.Version).Str("status", string(entry.Status)).Msg("batch compensation requested")
+	}
 	h.writeMigrationResult(c, entry, err, http.StatusOK)
 }
 
@@ -262,9 +295,14 @@ func (h *Handler) ApproveMigration(c *gin.Context, approvalId int, params api.Ap
 		return
 	}
 	migration, exec, job, err := service.Approve(c.Request.Context(), h.client, user.ID, approvalId)
-	if h.writeServiceError(c, err) {
+	log := h.lifecycleLogger(c, "migration_approve")
+	if err != nil {
+		log.Warn().Err(err).Int("approval_id", approvalId).Str("status", "failed").Msg("approval failed")
+		h.writeServiceError(c, err)
 		return
 	}
+	log.Info().Int("approval_id", approvalId).Int("migration_id", migration.ID).
+		Str("status", string(migration.Status)).Msg("approval recorded")
 	_ = exec
 	resp := map[string]any{"migration_id": migration.ID, "status": string(migration.Status)}
 	if job != nil {
@@ -283,9 +321,14 @@ func (h *Handler) RejectMigration(c *gin.Context, approvalId int, params api.Rej
 	body := api.RejectRequest{}
 	_ = c.ShouldBindJSON(&body) // body optional
 	entry, err := service.Reject(c.Request.Context(), h.client, user.ID, approvalId, body.Comment)
-	if h.writeServiceError(c, err) {
+	log := h.lifecycleLogger(c, "migration_reject")
+	if err != nil {
+		log.Warn().Err(err).Int("approval_id", approvalId).Str("status", "failed").Msg("rejection failed")
+		h.writeServiceError(c, err)
 		return
 	}
+	log.Info().Int("approval_id", approvalId).Int("migration_id", entry.ID).
+		Str("status", string(entry.Status)).Msg("rejection recorded")
 	c.JSON(http.StatusOK, map[string]any{"migration_id": entry.ID, "status": string(entry.Status)})
 }
 
@@ -334,9 +377,14 @@ func (h *Handler) CancelJob(c *gin.Context, jobId int, params api.CancelJobParam
 		return
 	}
 	updated, err := service.CancelJob(c.Request.Context(), h.client, jobId)
-	if h.writeServiceError(c, err) {
+	log := h.lifecycleLogger(c, "migration_job_cancel")
+	if err != nil {
+		log.Warn().Err(err).Int("job_id", jobId).Str("status", "failed").Msg("job cancellation failed")
+		h.writeServiceError(c, err)
 		return
 	}
+	log.Info().Int("job_id", jobId).Int("execution_id", updated.ExecutionID).
+		Str("status", string(updated.Status)).Msg("job cancellation recorded")
 	c.JSON(http.StatusOK, toAPIJobSimple(updated))
 }
 

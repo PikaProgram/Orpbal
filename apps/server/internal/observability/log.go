@@ -63,10 +63,12 @@ func hasOTLPEndpoint(specific string) bool {
 	return os.Getenv(specific) != "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != ""
 }
 
-// JSONLogs reports whether zerolog should emit JSON (required for the log
-// bridge to extract trace_id/span_id and the structured attributes).
+// JSONLogs reports whether zerolog should emit JSON. Structured JSON on
+// stdout/stderr is the spec default; set LOG_FORMAT=console only for local
+// human-readable development output. JSON is also required for the OTLP log
+// bridge to extract trace_id/span_id and the structured attributes.
 func JSONLogs() bool {
-	return os.Getenv("LOG_LEVEL") == "production" || hasOTLPEndpoint("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT")
+	return !strings.EqualFold(strings.TrimSpace(os.Getenv("LOG_FORMAT")), "console")
 }
 
 func (w *LogWriter) Write(p []byte) (int, error) {

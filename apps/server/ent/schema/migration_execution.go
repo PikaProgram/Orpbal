@@ -80,6 +80,10 @@ func (MigrationExecution) Edges() []ent.Edge {
 			To("jobs", MigrationJob.Type),
 		edge.
 			To("snapshots", SchemaSnapshot.Type),
+		edge.
+			To("approvals", MigrationApproval.Type),
+		edge.
+			To("batches", MigrationBatch.Type),
 	}
 }
 

@@ -4,6 +4,8 @@ package ent
 
 import (
 	"Orpbal/ent/migration"
+	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationbatch"
 	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/migrationjob"
 	"Orpbal/ent/platformuser"
@@ -237,6 +239,36 @@ func (mec *MigrationExecutionCreate) AddSnapshots(s ...*SchemaSnapshot) *Migrati
 		ids[i] = s[i].ID
 	}
 	return mec.AddSnapshotIDs(ids...)
+}
+
+// AddApprovalIDs adds the "approvals" edge to the MigrationApproval entity by IDs.
+func (mec *MigrationExecutionCreate) AddApprovalIDs(ids ...int) *MigrationExecutionCreate {
+	mec.mutation.AddApprovalIDs(ids...)
+	return mec
+}
+
+// AddApprovals adds the "approvals" edges to the MigrationApproval entity.
+func (mec *MigrationExecutionCreate) AddApprovals(m ...*MigrationApproval) *MigrationExecutionCreate {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return mec.AddApprovalIDs(ids...)
+}
+
+// AddBatchIDs adds the "batches" edge to the MigrationBatch entity by IDs.
+func (mec *MigrationExecutionCreate) AddBatchIDs(ids ...int) *MigrationExecutionCreate {
+	mec.mutation.AddBatchIDs(ids...)
+	return mec
+}
+
+// AddBatches adds the "batches" edges to the MigrationBatch entity.
+func (mec *MigrationExecutionCreate) AddBatches(m ...*MigrationBatch) *MigrationExecutionCreate {
+	ids := make([]int, len(m))
+	for i := range m {
+		ids[i] = m[i].ID
+	}
+	return mec.AddBatchIDs(ids...)
 }
 
 // Mutation returns the MigrationExecutionMutation object of the builder.
@@ -491,6 +523,38 @@ func (mec *MigrationExecutionCreate) createSpec() (*MigrationExecution, *sqlgrap
 			Bidi:    false,
 			Target: &sqlgraph.EdgeTarget{
 				IDSpec: sqlgraph.NewFieldSpec(schemasnapshot.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := mec.mutation.ApprovalsIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.ApprovalsTable,
+			Columns: []string{migrationexecution.ApprovalsColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationapproval.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := mec.mutation.BatchesIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   migrationexecution.BatchesTable,
+			Columns: []string{migrationexecution.BatchesColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationbatch.FieldID, field.TypeInt),
 			},
 		}
 		for _, k := range nodes {

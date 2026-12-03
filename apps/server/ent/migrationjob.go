@@ -26,6 +26,8 @@ type MigrationJob struct {
 	Status migrationjob.Status `json:"status,omitempty"`
 	// Attempts holds the value of the "attempts" field.
 	Attempts int `json:"attempts,omitempty"`
+	// Earliest retry time after a transient failure (bounded backoff)
+	NextAttemptAt *time.Time `json:"next_attempt_at,omitempty"`
 	// W3C trace context passed from API to worker
 	Traceparent string `json:"traceparent,omitempty"`
 	// Worker instance ID currently claiming the job
@@ -85,7 +87,7 @@ func (*MigrationJob) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullInt64)
 		case migrationjob.FieldStatus, migrationjob.FieldTraceparent, migrationjob.FieldLockedBy, migrationjob.FieldError:
 			values[i] = new(sql.NullString)
-		case migrationjob.FieldLockedAt, migrationjob.FieldHeartbeatAt, migrationjob.FieldClaimedAt, migrationjob.FieldCreatedAt, migrationjob.FieldStartedAt, migrationjob.FieldFinishedAt:
+		case migrationjob.FieldNextAttemptAt, migrationjob.FieldLockedAt, migrationjob.FieldHeartbeatAt, migrationjob.FieldClaimedAt, migrationjob.FieldCreatedAt, migrationjob.FieldStartedAt, migrationjob.FieldFinishedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -131,6 +133,13 @@ func (mj *MigrationJob) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field attempts", values[i])
 			} else if value.Valid {
 				mj.Attempts = int(value.Int64)
+			}
+		case migrationjob.FieldNextAttemptAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field next_attempt_at", values[i])
+			} else if value.Valid {
+				mj.NextAttemptAt = new(time.Time)
+				*mj.NextAttemptAt = value.Time
 			}
 		case migrationjob.FieldTraceparent:
 			if value, ok := values[i].(*sql.NullString); !ok {
@@ -262,6 +271,11 @@ func (mj *MigrationJob) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("attempts=")
 	builder.WriteString(fmt.Sprintf("%v", mj.Attempts))
+	builder.WriteString(", ")
+	if v := mj.NextAttemptAt; v != nil {
+		builder.WriteString("next_attempt_at=")
+		builder.WriteString(v.Format(time.ANSIC))
+	}
 	builder.WriteString(", ")
 	builder.WriteString("traceparent=")
 	builder.WriteString(mj.Traceparent)

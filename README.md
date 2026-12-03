@@ -255,7 +255,8 @@ same-origin (cookie sesi otomatis terlampir tanpa konfigurasi CORS).
 | `APP_ORIGIN` | Tidak | `http://localhost:4321` | Origin web frontend yang diizinkan |
 | `HOST` | Tidak | `0.0.0.0` | Host bind untuk server HTTP Gin |
 | `PORT` | Tidak | `8080` | Port bind untuk server HTTP Gin |
-| `LOG_LEVEL` | Tidak | `debug` | `production` menghasilkan JSON log (wajib untuk korelasi OTLP); mode lain memakai console writer |
+| `LOG_LEVEL` | Tidak | `debug` | Verbositas log (`debug`, `info`, `warn`, `error`) |
+| `LOG_FORMAT` | Tidak | `json` | `json` (default, structured log wajib untuk korelasi OTLP); `console` hanya untuk development lokal yang manusiawi |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | Tidak | - | Endpoint Collector, mis. `http://otel-collector:4318`. Kosong = span/log tetap lokal (stdout + debug exporter) |
 | `OTEL_SERVICE_NAME` | Tidak | `orpbal-server` | Nama service pada resource span/log |
 | `ORPBAL_SESSION_IDLE_TIMEOUT` | Tidak | `30m` | Durasi inaktivitas sebelum sesi kedaluwarsa |
@@ -330,7 +331,7 @@ Komponen:
 
 | Komponen | Lokasi | Peran |
 | :--- | :--- | :--- |
-| Queue | `apps/server/internal/queue` | Job queue di PostgreSQL (`FOR UPDATE SKIP LOCKED`), heartbeat, checkpoint, retry transient (maks 3 attempt), stale-claim recovery, advisory lock per connection (`pg_try_advisory_lock`), propagation `traceparent` API→worker |
+| Queue | `apps/server/internal/queue` | Job queue di PostgreSQL (`FOR UPDATE SKIP LOCKED`), heartbeat, checkpoint, retry transient (maks 3 attempt, backoff `next_attempt_at`), attempt history, hold per koneksi, stale-claim recovery, advisory lock per connection (`pg_try_advisory_lock`), propagation `traceparent` API→worker |
 | Worker | `apps/server/cmd/worker` + `internal/worker` | Proses terpisah (service compose `worker`) yang meng-claim job, menjalankan SQL up/down, snapshot schema, dan mode batch dengan cursor |
 | Workflow service | `apps/server/internal/service/migration.go` | Draft → submit → pending_review → approval (semua leader group yang punya grant view/view_edit) → queued; rollback hanya pada migration aktif terakhir yang reversible; forward/retry; batch revert |
 | Handler SPA | `apps/server/internal/handler/migration2_handler.go` | Endpoint API baru (submit/rollback/forward/revert-batches/approvals/jobs) |
@@ -338,11 +339,13 @@ Komponen:
 
 Keputusan desain penting:
 
-- **Checkpoint per batch** ditulis ke database platform **setelah** commit batch di target (cross-DB 2PC ditolak); crash di antara keduanya berarti satu batch idempoten dijalankan ulang — template batch wajib idempoten.
-- **Rollback memakai SQL down asli** dari revisi migration yang dieksekusi (immutable); SQL yang pernah dieksekusi disalin ke `sql_executed` dan tidak pernah diubah.
-- **Riwayat eksekusi tidak pernah dihapus**: attempt gagal tetap terlihat; filter *Hide rollback* murni view filter berbasis pasangan execution ID (`reverted_execution_id`).
+- **Checkpoint per batch** ditulis ke database platform **setelah** commit batch di target (cross-DB 2PC ditolak). Ini deviasi sadar dari hint "checkpoint bersama perubahan batch dalam satu transaksi": target dan platform adalah dua database berbeda sehingga atomisitas lintas-DB tidak tersedia tanpa 2PC. Sebelum retry, worker memeriksa bukti status eksekusi; crash tepat di antara commit target dan checkpoint tetap dapat mengulang **satu** batch, sehingga template batch wajib idempoten.
+- **Rollback memakai SQL down asli** dari revisi migration yang dieksekusi (immutable); SQL yang pernah dieksekusi disalin ke `sql_executed` dan tidak pernah diubah. Forward memakai SQL up yang sama dan tidak otomatis menjalankan migration berikutnya.
+- **Compensasi batch berurutan terbalik**: setiap batch yang committed dicatat sebagai row scope (`lower_bound`/`upper_bound`) di `migration_batches`. `batch_revert` menjalankan template down yang disetujui dari batch terakhir ke batch pertama, menyimpan progres per batch, dan jika gagal di tengah menampilkan **partially reverted** (`kind=batch_revert`, `status=partial`) agar dapat dilanjutkan lewat approval baru. Compensation yang tidak range-scoped ditolak dengan arahan membuat repair migration.
+- **Riwayat eksekusi tidak pernah dihapus**: attempt gagal tetap terlihat; retry transient membuat **execution ID baru** (bukan menimpa attempt gagal). Setiap siklus review approval juga punya row approval sendiri, sehingga riwayat approve/reject tidak hilang saat submit ulang. Filter *Hide rollback* murni view filter berbasis pasangan execution ID (`reverted_execution_id`, termasuk batch revert sukses).
 - **Penomoran versi migration**: integer berurutan per database (`1, 2, 3, …`). Alokasi memakai `max(version)+1` di dalam transaksi; unique index `(connection_id, version)` menjaga linearitas. Jika dua pengguna membuat migration bersamaan, yang kalah balapan mendapat constraint error lalu **retry otomatis** (maksimal 8 percobaan) terhadap versi terbaru — bukan menimpa atau melompati versi.
-- **Lock recovery**: worker mati terdeteksi lewat `heartbeat_at` kedaluwarsa (`lockTTL`); job di-claim ulang worker lain, checkpoint/eksekusi diverifikasi sebelum retry.
+- **Retry dan hold**: kegagalan sementara (SQLSTATE class 40/08/57) dijadwalkan ulang dengan backoff 2s/4s (maks 30s) melalui `next_attempt_at`, maksimal 3 attempt. Selama ada lease running/cancelling atau hasil commit belum pasti, job lain pada koneksi yang sama ditahan; migration berikutnya juga ditahan selama ada migration `partial` di koneksi itu (retry/compensation untuk migration yang sama tetap boleh).
+- **Lock recovery**: worker memegang `pg_try_advisory_lock` pada koneksi platform khusus selama job berjalan (termasuk di antara commit batch). Jika worker mati, koneksi putus dan advisory lock lepas; job dengan `heartbeat_at` kedaluwarsa (`lockTTL`) di-claim ulang worker lain. Sebelum eksekusi ulang, worker memeriksa apakah execution sudah `success`/`partial`/`cancelled`; jika ya, job diselesaikan tanpa menjalankan SQL lagi.
 
 ### Dataset besar untuk pengujian batch
 
@@ -447,7 +450,7 @@ orpbal_db_pool_connections{pool="platform",state="in_use",instance="app:8080"} 2
 
 Credential, DSN, cookie, token, serta session identifier dihapus oleh `attributes/redact` di Collector dan oleh regex `scrubText` di `internal/observability/log.go`; teks SQL tidak dipakai sebagai label metrik maupun atribut span (hanya verb operasinya, mis. `db.operation="UPDATE"`).
 
-> Mode OTLP mengharuskan `LOG_LEVEL=production` (JSON log) agar field `trace_id`/`span_id` dapat diekstrak. Tanpa `OTEL_EXPORTER_OTLP_ENDPOINT`, perilaku lama tetap berjalan: span JSON ke stdout dan log console/JSON sesuai `LOG_LEVEL`.
+> Log JSON adalah default di semua mode sehingga field `trace_id`/`span_id` selalu dapat diekstrak. `LOG_FORMAT=console` hanya untuk development lokal. Tanpa `OTEL_EXPORTER_OTLP_ENDPOINT`, span JSON tetap ditulis ke stdout; dengan endpoint, span/log dikirim ke Collector.
 
 ---
 
@@ -489,7 +492,7 @@ Setiap grup memiliki **tepat satu leader** (dijaga partial unique index pada `gr
 PUT /api/admin/groups/{id}/members/{userId}?role=leader
 ```
 
-UI **Groups** menyediakan tombol *Make leader*; mempromosikan anggota kedua otomatis menurunkan leader lama. Grup tanpa leader tidak dapat menyelesaikan review migration (submit ditolak) sampai admin mempromosikan salah satu anggota.
+UI **Groups** menyediakan tombol *Make leader*; mempromosikan anggota kedua otomatis menurunkan leader lama. Anggota pertama yang ditambahkan tanpa role eksplisit otomatis menjadi leader, dan jika leader keluar dari grup, anggota tertua berikutnya otomatis dipromosikan — sehingga grup beranggota selalu punya leader. Grup tanpa anggota/leader tidak dapat menyelesaikan review migration (submit ditolak dengan `409 no_leader`) sampai admin menambahkan anggota.
 
 ### Session dan Perubahan Hak Akses
 

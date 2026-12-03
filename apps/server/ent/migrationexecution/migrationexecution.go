@@ -53,6 +53,10 @@ const (
 	EdgeJobs = "jobs"
 	// EdgeSnapshots holds the string denoting the snapshots edge name in mutations.
 	EdgeSnapshots = "snapshots"
+	// EdgeApprovals holds the string denoting the approvals edge name in mutations.
+	EdgeApprovals = "approvals"
+	// EdgeBatches holds the string denoting the batches edge name in mutations.
+	EdgeBatches = "batches"
 	// Table holds the table name of the migrationexecution in the database.
 	Table = "migration_executions"
 	// MigrationTable is the table that holds the migration relation/edge.
@@ -87,6 +91,20 @@ const (
 	SnapshotsInverseTable = "schema_snapshots"
 	// SnapshotsColumn is the table column denoting the snapshots relation/edge.
 	SnapshotsColumn = "execution_id"
+	// ApprovalsTable is the table that holds the approvals relation/edge.
+	ApprovalsTable = "migration_approvals"
+	// ApprovalsInverseTable is the table name for the MigrationApproval entity.
+	// It exists in this package in order to avoid circular dependency with the "migrationapproval" package.
+	ApprovalsInverseTable = "migration_approvals"
+	// ApprovalsColumn is the table column denoting the approvals relation/edge.
+	ApprovalsColumn = "execution_id"
+	// BatchesTable is the table that holds the batches relation/edge.
+	BatchesTable = "migration_batches"
+	// BatchesInverseTable is the table name for the MigrationBatch entity.
+	// It exists in this package in order to avoid circular dependency with the "migrationbatch" package.
+	BatchesInverseTable = "migration_batches"
+	// BatchesColumn is the table column denoting the batches relation/edge.
+	BatchesColumn = "execution_id"
 )
 
 // Columns holds all SQL columns for migrationexecution fields.
@@ -315,6 +333,34 @@ func BySnapshots(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newSnapshotsStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByApprovalsCount orders the results by approvals count.
+func ByApprovalsCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newApprovalsStep(), opts...)
+	}
+}
+
+// ByApprovals orders the results by approvals terms.
+func ByApprovals(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newApprovalsStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
+
+// ByBatchesCount orders the results by batches count.
+func ByBatchesCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newBatchesStep(), opts...)
+	}
+}
+
+// ByBatches orders the results by batches terms.
+func ByBatches(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newBatchesStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
 func newMigrationStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
@@ -348,5 +394,19 @@ func newSnapshotsStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(SnapshotsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, SnapshotsTable, SnapshotsColumn),
+	)
+}
+func newApprovalsStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(ApprovalsInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.O2M, false, ApprovalsTable, ApprovalsColumn),
+	)
+}
+func newBatchesStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(BatchesInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.O2M, false, BatchesTable, BatchesColumn),
 	)
 }

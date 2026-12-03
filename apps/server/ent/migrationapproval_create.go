@@ -6,6 +6,7 @@ import (
 	"Orpbal/ent/group"
 	"Orpbal/ent/migration"
 	"Orpbal/ent/migrationapproval"
+	"Orpbal/ent/migrationexecution"
 	"Orpbal/ent/platformuser"
 	"context"
 	"errors"
@@ -26,6 +27,12 @@ type MigrationApprovalCreate struct {
 // SetMigrationID sets the "migration_id" field.
 func (mac *MigrationApprovalCreate) SetMigrationID(i int) *MigrationApprovalCreate {
 	mac.mutation.SetMigrationID(i)
+	return mac
+}
+
+// SetExecutionID sets the "execution_id" field.
+func (mac *MigrationApprovalCreate) SetExecutionID(i int) *MigrationApprovalCreate {
+	mac.mutation.SetExecutionID(i)
 	return mac
 }
 
@@ -116,6 +123,11 @@ func (mac *MigrationApprovalCreate) SetMigration(m *Migration) *MigrationApprova
 	return mac.SetMigrationID(m.ID)
 }
 
+// SetExecution sets the "execution" edge to the MigrationExecution entity.
+func (mac *MigrationApprovalCreate) SetExecution(m *MigrationExecution) *MigrationApprovalCreate {
+	return mac.SetExecutionID(m.ID)
+}
+
 // SetGroup sets the "group" edge to the Group entity.
 func (mac *MigrationApprovalCreate) SetGroup(g *Group) *MigrationApprovalCreate {
 	return mac.SetGroupID(g.ID)
@@ -181,6 +193,14 @@ func (mac *MigrationApprovalCreate) check() error {
 			return &ValidationError{Name: "migration_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.migration_id": %w`, err)}
 		}
 	}
+	if _, ok := mac.mutation.ExecutionID(); !ok {
+		return &ValidationError{Name: "execution_id", err: errors.New(`ent: missing required field "MigrationApproval.execution_id"`)}
+	}
+	if v, ok := mac.mutation.ExecutionID(); ok {
+		if err := migrationapproval.ExecutionIDValidator(v); err != nil {
+			return &ValidationError{Name: "execution_id", err: fmt.Errorf(`ent: validator failed for field "MigrationApproval.execution_id": %w`, err)}
+		}
+	}
 	if _, ok := mac.mutation.GroupID(); !ok {
 		return &ValidationError{Name: "group_id", err: errors.New(`ent: missing required field "MigrationApproval.group_id"`)}
 	}
@@ -210,6 +230,9 @@ func (mac *MigrationApprovalCreate) check() error {
 	}
 	if len(mac.mutation.MigrationIDs()) == 0 {
 		return &ValidationError{Name: "migration", err: errors.New(`ent: missing required edge "MigrationApproval.migration"`)}
+	}
+	if len(mac.mutation.ExecutionIDs()) == 0 {
+		return &ValidationError{Name: "execution", err: errors.New(`ent: missing required edge "MigrationApproval.execution"`)}
 	}
 	if len(mac.mutation.GroupIDs()) == 0 {
 		return &ValidationError{Name: "group", err: errors.New(`ent: missing required edge "MigrationApproval.group"`)}
@@ -278,6 +301,23 @@ func (mac *MigrationApprovalCreate) createSpec() (*MigrationApproval, *sqlgraph.
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
 		_node.MigrationID = nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := mac.mutation.ExecutionIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   migrationapproval.ExecutionTable,
+			Columns: []string{migrationapproval.ExecutionColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(migrationexecution.FieldID, field.TypeInt),
+			},
+		}
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.ExecutionID = nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	if nodes := mac.mutation.GroupIDs(); len(nodes) > 0 {

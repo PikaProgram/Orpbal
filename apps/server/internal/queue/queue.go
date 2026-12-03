@@ -25,6 +25,28 @@ const table = "migration_jobs"
 // maxAttempts is how many runs (claims) a job gets before failing terminally.
 const maxAttempts = 3
 
+// retryBaseBackoff is the first transient-retry delay; it doubles per attempt
+// (2s, 4s, ...) up to retryMaxBackoff. Claims filter on next_attempt_at so a
+// retry is not picked up immediately.
+const (
+	retryBaseBackoff = 2 * time.Second
+	retryMaxBackoff  = 30 * time.Second
+)
+
+func retryBackoff(attempts int) time.Duration {
+	if attempts < 1 {
+		attempts = 1
+	}
+	delay := retryBaseBackoff
+	for i := 1; i < attempts; i++ {
+		delay *= 2
+		if delay >= retryMaxBackoff {
+			return retryMaxBackoff
+		}
+	}
+	return delay
+}
+
 // ClaimedJob is one lease of a migration job by a worker.
 type ClaimedJob struct {
 	ID           int
@@ -74,12 +96,38 @@ var ErrTerminal = errors.New("queue: job already terminal")
 
 const claimSQL = `UPDATE ` + table + ` SET
 	status='running', locked_by=$1, claimed_at=now(), heartbeat_at=now(),
-	attempts=attempts+1, started_at=COALESCE(started_at, now())
+	attempts=attempts+1, started_at=COALESCE(started_at, now()), next_attempt_at=NULL
 WHERE id = (
-	SELECT id FROM ` + table + `
-	WHERE status='queued'
-	   OR (status='running' AND heartbeat_at < now() - $2::interval)
-	ORDER BY created_at
+	SELECT j.id FROM ` + table + ` j
+	WHERE (
+		j.status='queued'
+		OR (j.status='running' AND j.heartbeat_at < now() - $2::interval)
+	)
+	AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= now())
+	-- Hold every queued job on a connection while another lease is live or
+	-- its result is still uncertain. A stale running job stays claimable so
+	-- the uncertainty is resolved before followers move.
+	AND (
+		j.status='running'
+		OR NOT EXISTS (
+			SELECT 1 FROM ` + table + ` o
+			WHERE o.connection_id = j.connection_id
+			  AND o.id <> j.id
+			  AND o.status IN ('running','cancelling')
+		)
+	)
+	-- Hold later migrations while any migration on the same connection is
+	-- partial; retry/batch-revert jobs for that same migration may proceed.
+	AND NOT EXISTS (
+		SELECT 1 FROM ` + table + ` o
+		JOIN migration_executions oe ON oe.id = o.execution_id
+		JOIN migration_executions je ON je.id = j.execution_id
+		WHERE o.connection_id = j.connection_id
+		  AND o.id <> j.id
+		  AND o.status = 'partial'
+		  AND oe.migration_id <> je.migration_id
+	)
+	ORDER BY j.created_at
 	FOR UPDATE SKIP LOCKED
 	LIMIT 1
 )
@@ -221,10 +269,11 @@ func isTransient(errMsg string) bool {
 	return transientClass.MatchString(errMsg)
 }
 
-// FinishFailed marks the job failed, mirroring the failure onto the
+// FinishFailed records the failed attempt and mirrors the failure onto its
 // execution. If the cause is transient and attempts remain, the job returns
-// to queued for another worker to pick up (willRetry=true); the execution is
-// reset to queued so the retry reuses it.
+// to queued after a bounded backoff (willRetry=true). A retry gets a NEW
+// execution row so every attempt — including failures — stays in migration
+// history instead of overwriting the failed attempt.
 func (q *Queue) FinishFailed(ctx context.Context, jobID int, workerID string, errMsg string) (willRetry bool, err error) {
 	tx, err := q.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -236,9 +285,13 @@ func (q *Queue) FinishFailed(ctx context.Context, jobID int, workerID string, er
 		}
 	}()
 
-	var attempts int
+	var (
+		attempts    int
+		executionID int
+	)
 	err = tx.QueryRowContext(ctx,
-		"SELECT attempts FROM "+table+" WHERE id=$1 AND locked_by=$2 FOR UPDATE", jobID, workerID).Scan(&attempts)
+		"SELECT attempts, execution_id FROM "+table+" WHERE id=$1 AND locked_by=$2 FOR UPDATE", jobID, workerID).
+		Scan(&attempts, &executionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, ErrNotOwner
 	}
@@ -246,31 +299,73 @@ func (q *Queue) FinishFailed(ctx context.Context, jobID int, workerID string, er
 		return false, fmt.Errorf("queue: finish failed select: %w", err)
 	}
 
-	retry := attempts < maxAttempts && isTransient(errMsg)
-	// The execution only carries the error text when the run is terminal.
-	jobStatus, execStatus := "failed", "failed"
-	if retry {
-		jobStatus, execStatus = "queued", "queued"
-	}
+	// The attempt's execution is always terminal: the SQL up/down either
+	// committed (success handled elsewhere) or this attempt rolled back.
 	if _, err := tx.ExecContext(ctx,
-		"UPDATE "+table+" SET status=$3::text, error=$4, finished_at=CASE WHEN $3::text='failed' THEN now() ELSE NULL END, locked_by=NULL WHERE id=$1 AND locked_by=$2",
-		jobID, workerID, jobStatus, errMsg); err != nil {
-		return false, fmt.Errorf("queue: finish failed job update: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		"UPDATE migration_executions SET status=$2::text, error=$3, finished_at=CASE WHEN $2::text='failed' THEN now() ELSE finished_at END WHERE id=(SELECT execution_id FROM "+table+" WHERE id=$1)",
-		jobID, execStatus, errMsg); err != nil {
+		"UPDATE migration_executions SET status='failed', error=$2, finished_at=now() WHERE id=$1",
+		executionID, errMsg); err != nil {
 		return false, fmt.Errorf("queue: finish failed execution update: %w", err)
+	}
+
+	retry := attempts < maxAttempts && isTransient(errMsg)
+	if !retry {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE "+table+" SET status='failed', error=$3, finished_at=now(), locked_by=NULL, next_attempt_at=NULL WHERE id=$1 AND locked_by=$2",
+			jobID, workerID, errMsg); err != nil {
+			return false, fmt.Errorf("queue: finish failed terminal update: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return false, fmt.Errorf("queue: finish failed commit: %w", err)
+		}
+		observability.JobFinished("failed")
+		return false, nil
+	}
+
+	// Copy the attempt's immutable inputs onto a fresh queued execution. The
+	// job keeps its batch checkpoint so a batch retry resumes, not restarts.
+	var nextExecutionID int
+	err = tx.QueryRowContext(ctx,
+		`INSERT INTO migration_executions
+			(migration_id, connection_id, kind, status, actor_id, reverted_execution_id,
+			 sql_down_executed, batch_cursor, batches_done, rows_done, created_at)
+		 SELECT migration_id, connection_id, kind, 'queued', actor_id, reverted_execution_id,
+		        sql_down_executed, batch_cursor, batches_done, rows_done, now()
+		 FROM migration_executions WHERE id=$1
+		 RETURNING id`, executionID).Scan(&nextExecutionID)
+	if err != nil {
+		return false, fmt.Errorf("queue: create retry execution: %w", err)
+	}
+	// Carry the already-committed batch scope onto the retry attempt so the
+	// eventual partial execution owns the full range walk (and reverse
+	// compensation can see every committed batch). History on the failed
+	// attempt is left untouched.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO migration_batches
+			(execution_id, batch_index, lower_bound, upper_bound, rows_affected, created_at)
+		 SELECT $2, batch_index, lower_bound, upper_bound, rows_affected, created_at
+		 FROM migration_batches WHERE execution_id=$1
+		 ON CONFLICT (execution_id, batch_index) DO NOTHING`, executionID, nextExecutionID); err != nil {
+		return false, fmt.Errorf("queue: copy retry batch scope: %w", err)
+	}
+	next := time.Now().Add(retryBackoff(attempts))
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE "+table+" SET status='queued', error=NULL, execution_id=$3, locked_by=NULL, next_attempt_at=$4 WHERE id=$1 AND locked_by=$2",
+		jobID, workerID, nextExecutionID, next); err != nil {
+		return false, fmt.Errorf("queue: finish failed retry update: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("queue: finish failed commit: %w", err)
 	}
-	if retry {
-		observability.JobRetried()
-	} else {
-		observability.JobFinished("failed")
-	}
-	return retry, nil
+	observability.JobRetried()
+	q.logger.Warn().
+		Int("job_id", jobID).
+		Int("failed_execution_id", executionID).
+		Int("retry_execution_id", nextExecutionID).
+		Int("attempt", attempts).
+		Time("next_attempt_at", next).
+		Str("event", "retry_scheduled").
+		Msg("transient failure; queued a fresh retry attempt")
+	return true, nil
 }
 
 // RequestCancel transitions a queued job straight to cancelled, or a running

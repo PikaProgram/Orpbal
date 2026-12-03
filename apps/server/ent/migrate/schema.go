@@ -178,6 +178,7 @@ var (
 		{Name: "decided_at", Type: field.TypeTime, Nullable: true},
 		{Name: "group_id", Type: field.TypeInt},
 		{Name: "migration_id", Type: field.TypeInt},
+		{Name: "execution_id", Type: field.TypeInt},
 		{Name: "leader_id", Type: field.TypeInt},
 	}
 	// MigrationApprovalsTable holds the schema information for the "migration_approvals" table.
@@ -199,17 +200,59 @@ var (
 				OnDelete:   schema.NoAction,
 			},
 			{
-				Symbol:     "migration_approvals_platform_users_approvals",
+				Symbol:     "migration_approvals_migration_executions_approvals",
 				Columns:    []*schema.Column{MigrationApprovalsColumns[8]},
+				RefColumns: []*schema.Column{MigrationExecutionsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "migration_approvals_platform_users_approvals",
+				Columns:    []*schema.Column{MigrationApprovalsColumns[9]},
 				RefColumns: []*schema.Column{PlatformUsersColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
 		},
 		Indexes: []*schema.Index{
 			{
-				Name:    "migrationapproval_migration_id_group_id",
+				Name:    "migrationapproval_execution_id_group_id",
 				Unique:  true,
-				Columns: []*schema.Column{MigrationApprovalsColumns[7], MigrationApprovalsColumns[6]},
+				Columns: []*schema.Column{MigrationApprovalsColumns[8], MigrationApprovalsColumns[6]},
+			},
+			{
+				Name:    "migrationapproval_migration_id_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{MigrationApprovalsColumns[7], MigrationApprovalsColumns[4]},
+			},
+		},
+	}
+	// MigrationBatchesColumns holds the columns for the "migration_batches" table.
+	MigrationBatchesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "batch_index", Type: field.TypeInt},
+		{Name: "lower_bound", Type: field.TypeInt64},
+		{Name: "upper_bound", Type: field.TypeInt64},
+		{Name: "rows_affected", Type: field.TypeInt64, Default: 0},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "execution_id", Type: field.TypeInt},
+	}
+	// MigrationBatchesTable holds the schema information for the "migration_batches" table.
+	MigrationBatchesTable = &schema.Table{
+		Name:       "migration_batches",
+		Columns:    MigrationBatchesColumns,
+		PrimaryKey: []*schema.Column{MigrationBatchesColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "migration_batches_migration_executions_batches",
+				Columns:    []*schema.Column{MigrationBatchesColumns[6]},
+				RefColumns: []*schema.Column{MigrationExecutionsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "migrationbatch_execution_id_batch_index",
+				Unique:  true,
+				Columns: []*schema.Column{MigrationBatchesColumns[6], MigrationBatchesColumns[1]},
 			},
 		},
 	}
@@ -270,6 +313,7 @@ var (
 		{Name: "connection_id", Type: field.TypeInt},
 		{Name: "status", Type: field.TypeEnum, Enums: []string{"queued", "running", "success", "failed", "cancelled", "cancelling", "partial"}, Default: "queued"},
 		{Name: "attempts", Type: field.TypeInt, Default: 0},
+		{Name: "next_attempt_at", Type: field.TypeTime, Nullable: true},
 		{Name: "traceparent", Type: field.TypeString, Nullable: true},
 		{Name: "locked_by", Type: field.TypeString, Nullable: true},
 		{Name: "locked_at", Type: field.TypeTime, Nullable: true},
@@ -292,7 +336,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "migration_jobs_migration_executions_jobs",
-				Columns:    []*schema.Column{MigrationJobsColumns[16]},
+				Columns:    []*schema.Column{MigrationJobsColumns[17]},
 				RefColumns: []*schema.Column{MigrationExecutionsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -301,7 +345,7 @@ var (
 			{
 				Name:    "migrationjob_status_created_at",
 				Unique:  false,
-				Columns: []*schema.Column{MigrationJobsColumns[2], MigrationJobsColumns[13]},
+				Columns: []*schema.Column{MigrationJobsColumns[2], MigrationJobsColumns[14]},
 			},
 		},
 	}
@@ -404,6 +448,7 @@ var (
 		GroupMembershipsTable,
 		MigrationsTable,
 		MigrationApprovalsTable,
+		MigrationBatchesTable,
 		MigrationExecutionsTable,
 		MigrationJobsTable,
 		PlatformUsersTable,
@@ -421,7 +466,9 @@ func init() {
 	MigrationsTable.ForeignKeys[1].RefTable = PlatformUsersTable
 	MigrationApprovalsTable.ForeignKeys[0].RefTable = GroupsTable
 	MigrationApprovalsTable.ForeignKeys[1].RefTable = MigrationsTable
-	MigrationApprovalsTable.ForeignKeys[2].RefTable = PlatformUsersTable
+	MigrationApprovalsTable.ForeignKeys[2].RefTable = MigrationExecutionsTable
+	MigrationApprovalsTable.ForeignKeys[3].RefTable = PlatformUsersTable
+	MigrationBatchesTable.ForeignKeys[0].RefTable = MigrationExecutionsTable
 	MigrationExecutionsTable.ForeignKeys[0].RefTable = MigrationsTable
 	MigrationExecutionsTable.ForeignKeys[1].RefTable = PlatformUsersTable
 	MigrationExecutionsTable.ForeignKeys[2].RefTable = MigrationExecutionsTable
